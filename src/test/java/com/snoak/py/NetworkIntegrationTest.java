@@ -85,7 +85,7 @@ class NetworkIntegrationTest {
         PythonEngine.Outcome big = engine(open().withMaxResponseBytes(100))
             .runSafe("net.get('" + base + "/big').send().text()", null);
         assertFalse(big.ok());
-        assertEquals("NetworkError", big.errorKind());
+        assertEquals("LimitError", big.errorKind());
 
         PythonEngine.Outcome many = engine(open().withMaxRequests(2))
             .runSafe("for i in range(5):\n    net.get('" + base + "/json').send()", null);
