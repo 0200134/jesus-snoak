@@ -1,1 +1,30 @@
 # snoak
+Sandboxed Python-syntax interpreter written in Java 21, with Spring Boot 3 auto-configuration.
+
+## Embedding
+```java
+var engine = new PythonEngine(Limits.defaults().withMaxMillis(2000));
+System.out.print(engine.run("print(sum(range(10)))").output());
+```
+Supported: `def`/`lambda`, `if/elif/else`, `while`, `for`, `try/except/finally`, `raise`, f-strings,
+list/dict/tuple, slicing, common builtins and str/list/dict methods. No `import`, file, network or reflection access.
+`Limits` caps steps, call depth, wall time, output and collection size; `LimitError` cannot be caught by scripts.
+
+## Spring Boot
+Add the jar; a `PythonEngine` bean is auto-configured from `snoak.python.*` (`max-steps`, `max-call-depth`,
+`max-millis`, `max-output-chars`, `max-source-chars`). Expose beans to scripts with `@PythonFunction`:
+```java
+@Service class Pricing { @PythonFunction("price_with_tax") public double tax(double net, int pct) { ... } }
+```
+`POST /python/run` (`{"source": "...", "variables": {...}}`) is off by default; enable with
+`snoak.python.web.enabled=true` and put it behind authentication.
+
+Build/test: `mvn test`
+
+## Resilience
+`ResilientPythonExecutor` (auto-configured bean, used by the REST endpoint) adds a Resilience4j bulkhead,
+circuit breaker and optional retry around the engine; per-run timeouts come from `snoak.python.max-millis`.
+Only infrastructure failures (`HostError`/`InternalError`/`IOError`) trip the breaker or retry; script errors do not.
+Retries default to 0 since they re-run host-function side effects. Settings: `snoak.python.resilience.*`
+(`max-concurrent`, `max-wait-millis`, `retry-attempts`, `failure-rate-threshold`, `sliding-window`, `open-seconds`).
+The endpoint returns 503 + `Retry-After` when saturated or the circuit is open.
