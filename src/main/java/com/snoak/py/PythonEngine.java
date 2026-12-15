@@ -34,7 +34,26 @@ public final class PythonEngine {
 
     /** Runs a script; {@code variables} (str, long, double, boolean, List, Map) are visible as globals. */
     public Result run(String source, Map<String, ?> variables) {
+        return run(source, variables, new StringBuilder());
+    }
+
+    /** Outcome of {@link #runSafe}: never throws; partial output is kept when the script fails. */
+    public record Outcome(boolean ok, String output, Map<String, Object> globals, String errorKind, String errorMessage, int line) {}
+
+    /** Like {@link #run} but converts every failure (script, limit or unexpected) into an {@link Outcome}. */
+    public Outcome runSafe(String source, Map<String, ?> variables) {
         StringBuilder out = new StringBuilder();
+        try {
+            Result r = run(source, variables == null ? Map.of() : variables, out);
+            return new Outcome(true, r.output(), r.globals(), null, null, 0);
+        } catch (PyException e) {
+            return new Outcome(false, out.toString(), Map.of(), e.kind(), e.getMessage(), e.line());
+        } catch (RuntimeException | Error e) {
+            return new Outcome(false, out.toString(), Map.of(), "InternalError", String.valueOf(e), 0);
+        }
+    }
+
+    private Result run(String source, Map<String, ?> variables, StringBuilder out) {
         AtomicReference<Object> outcome = new AtomicReference<>();
         Thread t = new Thread(null, () -> {
             try {

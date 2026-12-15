@@ -26,7 +26,7 @@ final class Ast {
     record FString(List<Object> parts) implements Expr {} // String literals and Expr
 
     sealed interface Stmt permits ExprStmt, Assign, AugAssign, If, While, For, Def, Return, Break, Continue, Pass,
-            Try, Raise {}
+            Try, Raise, Assert {}
 
     record ExprStmt(Expr e) implements Stmt {}
     record Assign(Expr target, Expr value, int line) implements Stmt {}
@@ -39,6 +39,8 @@ final class Ast {
     record Break() implements Stmt {}
     record Continue() implements Stmt {}
     record Pass() implements Stmt {}
-    record Try(List<Stmt> body, String excType, String excVar, List<Stmt> handler, List<Stmt> fin) implements Stmt {}
+    record Handler(List<String> types, String var, List<Stmt> body) {} // empty types = bare except
+    record Try(List<Stmt> body, List<Handler> handlers, List<Stmt> orelse, List<Stmt> fin) implements Stmt {}
+    record Assert(Expr cond, Expr msg, int line) implements Stmt {}
     record Raise(Expr value, int line) implements Stmt {}
 }

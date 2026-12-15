@@ -125,7 +125,8 @@ final class Builtins {
         g.put("all", (Builtin) a -> { for (Object o : in.iterate(arg(a, 0, "all"))) if (!Interpreter.truthy(o)) return false; return true; });
         g.put("slice", (Builtin) a -> new Interpreter.SliceSpec(a.get(0), a.get(1), a.get(2)));
         for (String kind : new String[]{"Exception", "ValueError", "TypeError", "KeyError", "IndexError",
-                "RuntimeError", "ZeroDivisionError", "ArithmeticError", "PermissionError"}) {
+                "RuntimeError", "ZeroDivisionError", "ArithmeticError", "PermissionError", "LookupError",
+                "OverflowError", "AssertionError", "NameError", "AttributeError", "RecursionError", "IOError"}) {
             g.put(kind, (Builtin) a -> new PyError(kind, a.isEmpty() ? "" : Interpreter.str(a.get(0))));
         }
     }

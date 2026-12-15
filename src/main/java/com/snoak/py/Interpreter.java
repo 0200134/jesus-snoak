@@ -34,6 +34,8 @@ final class Interpreter {
         }
     }
 
+    private final java.util.ArrayDeque<PyException> active = new java.util.ArrayDeque<>();
+
     static final class PyError {
         final String kind, message;
         PyError(String kind, String message) { this.kind = kind; this.message = message; }
@@ -111,6 +113,10 @@ final class Interpreter {
             execBlock(program, globals);
         } catch (StackOverflowError e) {
             throw new PyException("RecursionError", "maximum recursion depth exceeded");
+        } catch (PyException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new PyException("InternalError", String.valueOf(e));
         }
     }
 
@@ -174,12 +180,20 @@ final class Interpreter {
             case Pass p -> { }
             case Raise r -> throw raise(r, s);
             case Try t -> { return tryStmt(t, s); }
+            case Assert a -> {
+                if (!truthy(eval(a.cond(), s))) {
+                    throw new PyException("AssertionError", a.msg() == null ? "" : str(eval(a.msg(), s)), a.line());
+                }
+            }
         }
         return null;
     }
 
     private PyException raise(Raise r, Scope s) {
-        if (r.value() == null) return new PyException("RuntimeError", "no active exception to re-raise", r.line());
+        if (r.value() == null) {
+            if (active.isEmpty()) return new PyException("RuntimeError", "no active exception to re-raise", r.line());
+            return active.peek();
+        }
         Object v = eval(r.value(), s);
         if (v instanceof PyError pe) return new PyException(pe.kind, pe.message, r.line());
         throw new PyException("TypeError", "exceptions must derive from BaseException", r.line());
@@ -187,14 +201,29 @@ final class Interpreter {
 
     private Object tryStmt(Try t, Scope s) {
         try {
+            PyException caught = null;
+            Object result = null;
             try {
-                return execBlock(t.body(), s);
+                result = execBlock(t.body(), s);
             } catch (PyException | ArithmeticException | StackOverflowError ex) {
-                PyException pe = convert(ex);
-                if (t.handler() == null || !catchable(pe, t.excType())) throw pe;
-                if (t.excVar() != null) s.vars.put(t.excVar(), new PyError(pe.kind(), pe.getMessage().replaceFirst("^[A-Za-z]+: ", "")));
-                return execBlock(t.handler(), s);
+                caught = convert(ex);
+            } catch (RuntimeException ex) {
+                caught = new PyException("InternalError", String.valueOf(ex));
             }
+            if (caught == null) {
+                return result != null || t.orelse() == null ? result : execBlock(t.orelse(), s);
+            }
+            for (Handler h : t.handlers()) {
+                if (!catchable(caught, h.types())) continue;
+                if (h.var() != null) s.vars.put(h.var(), new PyError(caught.kind(), caught.getMessage().replaceFirst("^[A-Za-z]+: ", "").replaceFirst(" \\(line \\d+\\)$", "")));
+                active.push(caught);
+                try {
+                    return execBlock(h.body(), s);
+                } finally {
+                    active.pop();
+                }
+            }
+            throw caught;
         } finally {
             if (t.fin() != null) {
                 Object r = execBlock(t.fin(), s);
@@ -209,10 +238,27 @@ final class Interpreter {
         return new PyException("RecursionError", "maximum recursion depth exceeded");
     }
 
+    // Exception class hierarchy: kind -> parent kind.
+    static final Map<String, String> PARENTS = Map.ofEntries(
+            Map.entry("ZeroDivisionError", "ArithmeticError"), Map.entry("OverflowError", "ArithmeticError"),
+            Map.entry("KeyError", "LookupError"), Map.entry("IndexError", "LookupError"),
+            Map.entry("ArithmeticError", "Exception"), Map.entry("LookupError", "Exception"),
+            Map.entry("ValueError", "Exception"), Map.entry("TypeError", "Exception"),
+            Map.entry("RuntimeError", "Exception"), Map.entry("RecursionError", "RuntimeError"),
+            Map.entry("PermissionError", "Exception"), Map.entry("AssertionError", "Exception"),
+            Map.entry("NameError", "Exception"), Map.entry("AttributeError", "Exception"),
+            Map.entry("IOError", "Exception"), Map.entry("InternalError", "Exception"));
+
     // Sandbox limit errors must never be swallowed by guest code.
-    private static boolean catchable(PyException pe, String type) {
-        if (pe.kind().equals("LimitError")) return false;
-        return type == null || type.equals("Exception") || type.equals("BaseException") || type.equals(pe.kind());
+    private static boolean catchable(PyException pe, List<String> types) {
+        String k = pe.kind();
+        if (k.equals("LimitError")) return false;
+        if (types.isEmpty()) return true;
+        for (String want : types) {
+            if (want.equals("BaseException")) return true;
+            for (String c = k; c != null; c = PARENTS.get(c)) if (c.equals(want)) return true;
+        }
+        return false;
     }
 
     private void assign(Expr target, Object v, Scope s) {

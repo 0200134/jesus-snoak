@@ -7,7 +7,11 @@ var engine = new PythonEngine(Limits.defaults().withMaxMillis(2000));
 System.out.print(engine.run("print(sum(range(10)))").output());
 ```
 Supported: `def`/`lambda`, `if/elif/else`, `while`, `for`, `try/except/finally`, `raise`, f-strings,
-list/dict/tuple, slicing, common builtins and str/list/dict methods. No `import`, file, network or reflection access.
+list/dict/tuple, slicing, common builtins and str/list/dict methods. Error handling: multiple `except` clauses, `except (A, B) as e`, `else`, `finally`, bare `raise`, `raise X from Y`,
+`assert`, and an exception hierarchy (`ArithmeticError`, `LookupError`, ...). `runSafe` never throws and keeps partial output.
+Rust-style lifetimes are parsed and checked, then erased: `def f<'a>(x: &'a list, y: &'a list) -> &'a list:`
+(undeclared, unbound or ambiguous elided return lifetimes are `SyntaxError`s).
+No `import`, file, network or reflection access.
 `Limits` caps steps, call depth, wall time, output and collection size; `LimitError` cannot be caught by scripts.
 
 ## Spring Boot

@@ -4,7 +4,9 @@ import com.snoak.py.Ast.*;
 import com.snoak.py.Lexer.T;
 import com.snoak.py.Lexer.Token;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Recursive-descent parser producing an AST from tokens. */
 final class Parser {
@@ -111,33 +113,98 @@ final class Parser {
 
     private Stmt def() {
         String name = ident();
+        Set<String> declared = new HashSet<>();
+        if (accept("<")) {
+            List<String[]> bounds = new ArrayList<>();
+            while (!at(">")) {
+                String lt = lifetime();
+                if (!declared.add(lt)) throw err("lifetime name '" + lt + " declared twice");
+                if (accept(":")) {
+                    do { bounds.add(new String[]{lt, lifetime()}); } while (accept("+"));
+                }
+                if (!accept(",")) break;
+            }
+            expect(">");
+            for (String[] b : bounds) {
+                if (!declared.contains(b[1]) && !builtinLifetime(b[1])) throw err("use of undeclared lifetime name '" + b[1]);
+            }
+        }
         expect("(");
         List<String> params = new ArrayList<>();
         List<Expr> defaults = new ArrayList<>();
+        Set<String> paramLifetimes = new HashSet<>();
+        int refParams = 0;
         while (!at(")")) {
             params.add(ident());
+            if (accept(":") && annotation(declared, paramLifetimes) != null) refParams++;
             defaults.add(accept("=") ? expr() : null);
             if (!accept(",")) break;
         }
         expect(")");
-        if (accept("->")) expr();
+        if (accept("->")) {
+            Set<String> used = new HashSet<>();
+            String ret = annotation(declared, used);
+            if (ret != null && ret.isEmpty() && refParams != 1) {
+                throw err("missing lifetime specifier in return type: " + (refParams == 0 ? "no reference parameter to borrow from"
+                        : "cannot infer which of the " + refParams + " reference parameters to borrow from"));
+            }
+            for (String u : used) {
+                if (!builtinLifetime(u) && !paramLifetimes.contains(u)) {
+                    throw err("lifetime '" + u + " in return type is not bound to any parameter");
+                }
+            }
+        }
         return new Def(name, params, defaults, block());
+    }
+
+    private static boolean builtinLifetime(String lt) { return lt.equals("static") || lt.equals("_"); }
+
+    private String lifetime() {
+        if (peek().type() != T.LIFETIME) throw err("expected lifetime like 'a");
+        return next().text();
+    }
+
+    /**
+     * Parses a type annotation, optionally a reference {@code &['a] [mut] type}. Lifetimes are checked against the
+     * declared set and recorded in {@code used}; they are erased at runtime. Returns null for a non-reference type,
+     * otherwise the lifetime name ("" when elided).
+     */
+    private String annotation(Set<String> declared, Set<String> used) {
+        String result = null;
+        if (accept("&")) {
+            result = "";
+            if (peek().type() == T.LIFETIME) {
+                result = next().text();
+                if (!declared.contains(result) && !builtinLifetime(result)) throw err("use of undeclared lifetime name '" + result);
+                used.add(result);
+            }
+            if (peek().type() == T.NAME && peek().text().equals("mut")) p++;
+        }
+        expr();
+        return result;
     }
 
     private Stmt tryStmt() {
         List<Stmt> body = block();
-        String type = null, var = null;
-        List<Stmt> handler = null, fin = null;
-        if (accept("except")) {
+        List<Handler> handlers = new ArrayList<>();
+        List<Stmt> orelse = null, fin = null;
+        while (accept("except")) {
+            List<String> types = new ArrayList<>();
+            String var = null;
             if (!at(":")) {
-                type = ident();
+                if (accept("(")) {
+                    do { types.add(ident()); } while (accept(",") && !at(")"));
+                    expect(")");
+                } else types.add(ident());
                 if (accept("as")) var = ident();
             }
-            handler = block();
+            handlers.add(new Handler(types, var, block()));
+            if (types.isEmpty() && at("except")) throw err("bare 'except:' must be the last handler");
         }
+        if (!handlers.isEmpty() && accept("else")) orelse = block();
         if (accept("finally")) fin = block();
-        if (handler == null && fin == null) throw err("try requires except or finally");
-        return new Try(body, type, var, handler, fin);
+        if (handlers.isEmpty() && fin == null) throw err("try requires except or finally");
+        return new Try(body, handlers, orelse, fin);
     }
 
     private Stmt simple() {
@@ -155,8 +222,15 @@ final class Parser {
                 }
                 case "raise" -> {
                     p++;
-                    boolean none = peek().type() == T.NEWLINE || peek().type() == T.EOF;
-                    return new Raise(none ? null : expr(), line);
+                    boolean none = peek().type() == T.NEWLINE || peek().type() == T.EOF || at(";");
+                    Expr v = none ? null : expr();
+                    if (v != null && peek().type() == T.NAME && peek().text().equals("from")) { p++; expr(); }
+                    return new Raise(v, line);
+                }
+                case "assert" -> {
+                    p++;
+                    Expr cond = expr();
+                    return new Assert(cond, accept(",") ? expr() : null, line);
                 }
                 default -> { }
             }

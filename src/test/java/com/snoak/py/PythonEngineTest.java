@@ -17,6 +17,48 @@ class PythonEngineTest {
     }
 
     @Test
+    void richErrorHandling() {
+        assertEquals("arith\\nelse\\nfin\\nrerun\\nassert boom\\n", out("""
+try:
+    1 / 0
+except (KeyError, ArithmeticError) as e:
+    print("arith")
+try:
+    x = 1
+except ValueError:
+    print("no")
+else:
+    print("else")
+finally:
+    print("fin")
+try:
+    try:
+        int("z")
+    except ValueError:
+        raise
+except Exception:
+    print("rerun")
+try:
+    assert 1 == 2, "boom"
+except AssertionError as e:
+    print("assert", e)
+"""));
+        PythonEngine.Outcome o = engine.runSafe("print('partial')\\n1 / 0", null);
+        assertEquals("partial\\n", o.output());
+        assertEquals("ZeroDivisionError", o.errorKind());
+    }
+
+    @Test
+    void lifetimeAnnotationsAreCheckedAndErased() {
+        assertEquals("[1, 2]\n", out("def longest<'a>(x: &'a list, y: &'a list) -> &'a list:\n    return x if len(x) < len(y) else y\n"
+                + "print(longest([1, 2], [1, 2, 3]))"));
+        assertEquals("SyntaxError", assertThrows(PyException.class, () -> engine.run("def f(x: &'a list):\n    return x")).kind());
+        assertEquals("SyntaxError", assertThrows(PyException.class,
+                () -> engine.run("def f<'a>(x: &'a list, y: &'a list) -> &list:\n    return x")).kind());
+        assertEquals("a b\n", out("def f(y='a b'):\n    return y\nprint(f())"));
+    }
+
+    @Test
     void functionsLoopsAndFStrings() {
         assertEquals("55\nfib=[0, 1, 1, 2, 3, 5]\n", out("""
                 def fib(n):
