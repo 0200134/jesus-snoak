@@ -340,9 +340,9 @@ final class Interpreter {
         if (a instanceof Number x && b instanceof Number y) {
             double p = x.doubleValue(), q = y.doubleValue();
             switch (op) {
-                case "+": return p + q;
-                case "-": return p - q;
-                case "*": return p * q;
+                case "+": return fixed(p, q, '+');
+                case "-": return fixed(p, q, '-');
+                case "*": return fixed(p, q, '*');
                 case "/": if (q == 0) throw zero(line); return p / q;
                 case "//": if (q == 0) throw zero(line); return Math.floor(p / q);
                 case "%": if (q == 0) throw zero(line); return p - Math.floor(p / q) * q;
@@ -543,6 +543,15 @@ final class Interpreter {
         if (v instanceof PyRange r) return "range(" + r.start() + ", " + r.stop() + (r.step() != 1 ? ", " + r.step() : "") + ")";
         if (v instanceof PyError e) return e.message;
         return String.valueOf(v);
+    }
+
+    /** COBOL-style fixed-point: operands are taken as their decimal literals and combined exactly, so 0.1 + 0.2 == 0.3. */
+    private static double fixed(double p, double q, char op) {
+        if (Double.isNaN(p) || Double.isNaN(q) || Double.isInfinite(p) || Double.isInfinite(q)) {
+            return switch (op) { case '+' -> p + q; case '-' -> p - q; default -> p * q; };
+        }
+        BigDecimal x = BigDecimal.valueOf(p), y = BigDecimal.valueOf(q);
+        return (switch (op) { case '+' -> x.add(y); case '-' -> x.subtract(y); default -> x.multiply(y); }).doubleValue();
     }
 
     static String fmtDouble(double d) {
