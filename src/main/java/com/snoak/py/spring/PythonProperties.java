@@ -45,12 +45,23 @@ public class PythonProperties {
         private int maxRequests = 10;
         private long maxResponseBytes = 1_048_576L;
         private long timeoutMillis = 5_000L;
+        private String proxyHost = "";
+        private int proxyPort = 0;
+        private java.util.Set<String> vpnNetworks = new java.util.LinkedHashSet<>();
 
         public com.snoak.py.NetPolicy toPolicy() {
             return com.snoak.py.NetPolicy.disabled().withEnabled(enabled).withAllowedHosts(allowedHosts)
                     .withAllowHttp(allowHttp).withAllowPrivateAddresses(allowPrivateAddresses)
-                    .withMaxRequests(maxRequests).withMaxResponseBytes(maxResponseBytes).withTimeoutMillis(timeoutMillis);
+                    .withMaxRequests(maxRequests).withMaxResponseBytes(maxResponseBytes).withTimeoutMillis(timeoutMillis)
+                    .withProxy(proxyHost, proxyPort).withVpnNetworks(vpnNetworks);
         }
+
+        public String getProxyHost() { return proxyHost; }
+        public void setProxyHost(String v) { this.proxyHost = v; }
+        public int getProxyPort() { return proxyPort; }
+        public void setProxyPort(int v) { this.proxyPort = v; }
+        public java.util.Set<String> getVpnNetworks() { return vpnNetworks; }
+        public void setVpnNetworks(java.util.Set<String> v) { this.vpnNetworks = v; }
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean v) { this.enabled = v; }

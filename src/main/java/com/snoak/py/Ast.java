@@ -7,7 +7,13 @@ final class Ast {
     private Ast() {}
 
     sealed interface Expr permits Const, Name, Bin, Un, Logic, Compare, Call, Index, Attr, ListLit, DictLit,
-            Tuple, IfExp, Lambda, FString {}
+            Tuple, IfExp, Lambda, FString, Comp {}
+
+    /** One {@code for target in iter [if cond]} clause of a comprehension. */
+    record CompClause(Expr target, Expr iter, Expr cond) {}
+
+    /** List ({@code kind="list"}) or dict ({@code kind="dict"}, uses {@code key}) comprehension. */
+    record Comp(String kind, Expr key, Expr elem, List<CompClause> clauses, int line) implements Expr {}
 
     record Const(Object value) implements Expr {}
     record Name(String id, int line) implements Expr {}

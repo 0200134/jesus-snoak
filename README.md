@@ -13,11 +13,16 @@ list/dict/tuple, slicing, common builtins and str/list/dict methods. Error handl
 `assert`, and an exception hierarchy (`ArithmeticError`, `LookupError`, ...). `runSafe` never throws and keeps partial output.
 Rust-style lifetimes are parsed and checked, then erased: `def f<'a>(x: &'a list, y: &'a list) -> &'a list:`
 (undeclared, unbound or ambiguous elided return lifetimes are `SyntaxError`s).
+Functional style: list/dict comprehensions with multiple `for`/`if` clauses (own scope, size-limited), plus the
+higher-order builtins `map`, `filter` (`None` = truthiness), `reduce`, `partial`, `compose` (right-to-left) and `pipe(value, f, g, ...)`.
 Networking (off by default; `engine.withNet(NetPolicy...)` or `snoak.python.net.*`) gives scripts a `net` object of
 chainable blocks: `net.get(url).header(k, v).send().pipe(ch)`, `net.post(url, obj).send().json()`, and in-process
 `net.channel([name])` with `send/recv/drain/size/close/pipe`. HTTP reaches only `allowed-hosts` (https unless
 `allow-http`), never follows redirects, rejects private/loopback addresses unless `allow-private-addresses`, and is
 capped by `max-requests`, `max-response-bytes` and `timeout-millis`. Failures raise catchable `NetworkError`/`TimeoutError`.
+VPN is optional and external (Snoak never builds tunnels): `proxy-host`/`proxy-port` force every request through an HTTP
+proxy/VPN gateway (no direct fallback, host allow-list still applies), and `vpn-networks` (CIDRs such as `10.8.0.0/24`)
+permit private addresses only inside those subnets.
 Contracts: `requires`/`ensures` (with `result` and `old_<param>`) at the top of a `def`, `invariant`/`decreases` in a loop;
 violations raise `PreconditionError`/`PostconditionError`/`InvariantError`/`VariantError` (all `ContractError`).
 `engine.verify(src)` is a *bounded* model checker, not a proof: it runs each contract-bearing top-level function on

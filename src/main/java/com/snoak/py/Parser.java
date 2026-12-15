@@ -518,7 +518,16 @@ final class Parser {
                 }
                 if (t.text().equals("[")) {
                     List<Expr> items = new ArrayList<>();
-                    while (!at("]")) { items.add(expr()); if (!accept(",")) break; }
+                    if (!at("]")) {
+                        Expr first = expr();
+                        if (at("for")) {
+                            Expr c = new Comp("list", null, first, compClauses(), t.line());
+                            expect("]");
+                            return c;
+                        }
+                        items.add(first);
+                        while (accept(",")) { if (at("]")) break; items.add(expr()); }
+                    }
                     expect("]");
                     return new ListLit(items);
                 }
@@ -528,6 +537,11 @@ final class Parser {
                         ks.add(expr());
                         expect(":");
                         vs.add(expr());
+                        if (ks.size() == 1 && at("for")) {
+                            Expr c = new Comp("dict", ks.get(0), vs.get(0), compClauses(), t.line());
+                            expect("}");
+                            return c;
+                        }
                         if (!accept(",")) break;
                     }
                     expect("}");
@@ -537,6 +551,19 @@ final class Parser {
             default -> { }
         }
         throw new PyException("SyntaxError", "unexpected '" + t.text() + "'", t.line());
+    }
+
+    private List<CompClause> compClauses() {
+        List<CompClause> cs = new ArrayList<>();
+        while (accept("for")) {
+            Expr target = targetList();
+            expect("in");
+            Expr iter = or();
+            Expr cond = accept("if") ? or() : null;
+            cs.add(new CompClause(target, iter, cond));
+            if (cs.size() > 8) throw err("too many comprehension clauses");
+        }
+        return cs;
     }
 
     private Expr fstring(Token t) {

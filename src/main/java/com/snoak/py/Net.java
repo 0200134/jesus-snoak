@@ -96,7 +96,7 @@ final class Net {
             if (host == null || u.getUserInfo() != null) throw new PyException("ValueError", "invalid url");
             host = host.toLowerCase(Locale.ROOT);
             if (!hostAllowed(host)) throw netErr("host not permitted: " + host);
-            if (!policy.allowPrivateAddresses()) checkPublic(host);
+            if (!policy.allowPrivateAddresses() && !policy.hasProxy()) checkPublic(host);
             return u;
         }
 
@@ -108,10 +108,11 @@ final class Net {
             return false;
         }
 
-        private static void checkPublic(String host) {
+        private void checkPublic(String host) {
             InetAddress[] all;
             try { all = InetAddress.getAllByName(host); } catch (UnknownHostException e) { throw netErr("unknown host: " + host); }
             for (InetAddress ip : all) {
+                if (policy.inVpn(ip)) continue;
                 byte[] b = ip.getAddress();
                 boolean uniqueLocal = b.length == 16 && (b[0] & 0xfe) == 0xfc;
                 boolean cgnat = ip instanceof Inet4Address && (b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64;
@@ -129,8 +130,12 @@ final class Net {
             long timeout = Math.min(Math.min(policy.timeoutMillis(), left), r.timeoutMillis > 0 ? r.timeoutMillis : Long.MAX_VALUE);
             try {
                 if (client == null) {
-                    client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
-                            .connectTimeout(Duration.ofMillis(Math.max(1, timeout))).build();
+                    HttpClient.Builder cb = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
+                            .connectTimeout(Duration.ofMillis(Math.max(1, timeout)));
+                    if (policy.hasProxy()) {
+                        cb.proxy(java.net.ProxySelector.of(new java.net.InetSocketAddress(policy.proxyHost(), policy.proxyPort())));
+                    }
+                    client = cb.build();
                 }
                 HttpRequest.Builder b = HttpRequest.newBuilder(r.uri).timeout(Duration.ofMillis(Math.max(1, timeout)));
                 r.headers.forEach(b::header);

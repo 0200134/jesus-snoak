@@ -13,6 +13,27 @@ class PythonEngineTest {
     private String out(String src) { return engine.run(src).output(); }
 
     @Test
+    void functionalStyleComprehensionsAndHigherOrderBuiltins() {
+        assertEquals("[0, 4, 16] {1: 1, 2: 4} [1, 3, 2, 4]\n", out("""
+evens = [x * x for x in range(6) if x % 2 == 0]
+sq = {k: k * k for k in [1, 2]}
+pairs = [a + b for a in [0, 1] for b in [1, 3] if a + b > 0]
+print(evens, sq, pairs)
+"""));
+        assertEquals("30 [2, 4] 12 7\n", out("""
+add = lambda a, b: a + b
+inc = partial(add, 1)
+double = lambda x: x * 2
+print(reduce(add, map(double, [1, 2, 3, 4]), 10), filter(lambda x: x % 2 == 0, [1, 2, 3, 4]), compose(double, inc)(5), pipe(3, inc, double) - 1)
+"""));
+        assertEquals("TypeError", engine.runSafe("reduce(lambda a, b: a, [])", null).errorKind());
+        assertEquals("TypeError", engine.runSafe("map(5, [1])", null).errorKind());
+        assertEquals("NameError", engine.runSafe("[i for i in range(2)]\nprint(i)", null).errorKind());
+        assertEquals("LimitError", new PythonEngine(new Limits(5_000_000L, 200, 2000L, 1_000_000L, 100))
+            .runSafe("[x for x in range(1000)]", null).errorKind());
+    }
+
+    @Test
     void floatsUseFixedPointDecimalArithmetic() {
         assertEquals("0.3 True 0.33\n", out("print(0.1 + 0.2, 0.1 + 0.2 == 0.3, 1.1 * 0.3)"));
     }

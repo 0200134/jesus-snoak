@@ -93,6 +93,39 @@ class NetworkIntegrationTest {
     }
 
     @Test
+    void requestsGoThroughConfiguredProxyAndNeverResolveLocally() {
+        server.createContext("/", ex -> {
+            lastBody.set(ex.getRequestURI().toString());
+            reply(ex, 200, "via-proxy");
+        });
+        NetPolicy p = NetPolicy.allow("intranet.invalid").withAllowHttp(true)
+            .withProxy("127.0.0.1", server.getAddress().getPort());
+        assertEquals("via-proxy\n", engine(p).run("print(net.get('http://intranet.invalid/data').send().text())").output());
+        assertEquals("http://intranet.invalid/data", lastBody.get());
+        PythonEngine.Outcome denied = engine(p).runSafe("net.get('http://other.invalid/').send()", null);
+        assertEquals("NetworkError", denied.errorKind());
+    }
+
+    @Test
+    void vpnSubnetsUnlockOnlyTheirOwnPrivateAddresses() {
+        NetPolicy base = NetPolicy.allow("127.0.0.1").withAllowHttp(true);
+        String src = "print(net.get('http://127.0.0.1:" + 0 + "/json').send().status())";
+        src = src.replace(":0/", ":" + server.getAddress().getPort() + "/");
+        assertEquals("200\n", engine(base.withVpnNetworks(java.util.Set.of("127.0.0.0/8"))).run(src).output());
+        assertEquals("NetworkError",
+            engine(base.withVpnNetworks(java.util.Set.of("10.8.0.0/24"))).runSafe(src, null).errorKind());
+        assertEquals("NetworkError", engine(base).runSafe(src, null).errorKind());
+    }
+
+    @Test
+    void invalidVpnSettingsAreRejectedAtConfigurationTime() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> NetPolicy.disabled().withVpnNetworks(java.util.Set.of("not-a-cidr")));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> NetPolicy.disabled().withProxy("gw", 0));
+    }
+
+    @Test
     void loopbackIsBlockedWithoutExplicitPrivateAccessAndHostMustBeAllowListed() {
         PythonEngine.Outcome priv = engine(NetPolicy.allow("localhost").withAllowHttp(true))
             .runSafe("net.get('" + base + "/json').send()", null);

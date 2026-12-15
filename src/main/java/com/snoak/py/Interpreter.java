@@ -316,6 +316,30 @@ final class Interpreter {
         return false;
     }
 
+    /** Comprehensions run in their own scope so loop variables do not leak, as in Python 3. */
+    private Object comprehension(Comp c, Scope outer) {
+        Scope inner = new Scope(outer);
+        List<Object> list = new ArrayList<>();
+        Map<Object, Object> map = new LinkedHashMap<>();
+        compLoop(c, 0, inner, list, map);
+        return c.kind().equals("dict") ? map : list;
+    }
+
+    private void compLoop(Comp c, int i, Scope s, List<Object> list, Map<Object, Object> map) {
+        if (i == c.clauses().size()) {
+            if (c.kind().equals("dict")) map.put(hashable(eval(c.key(), s)), eval(c.elem(), s));
+            else list.add(eval(c.elem(), s));
+            if (list.size() + map.size() > limits.maxCollectionSize()) throw new PyException("LimitError", "collection too large", c.line());
+            return;
+        }
+        Ast.CompClause cl = c.clauses().get(i);
+        for (Object item : iterate(eval(cl.iter(), s))) {
+            tick();
+            assign(cl.target(), item, s);
+            if (cl.cond() == null || truthy(eval(cl.cond(), s))) compLoop(c, i + 1, s, list, map);
+        }
+    }
+
     private void assign(Expr target, Object v, Scope s) {
         switch (target) {
             case Name n -> s.vars.put(n.id(), v);
@@ -377,6 +401,7 @@ final class Interpreter {
                 yield m;
             }
             case IfExp i -> truthy(eval(i.cond(), s)) ? eval(i.a(), s) : eval(i.b(), s);
+            case Comp c -> comprehension(c, s);
             case Lambda l -> new PyFunction("<lambda>", l.params(), new ArrayList<>(java.util.Collections.nCopies(l.params().size(), NO_DEFAULT)), null, l.body(), s);
             case FString f -> {
                 StringBuilder sb = new StringBuilder();

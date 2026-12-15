@@ -124,11 +124,61 @@ final class Builtins {
         g.put("any", (Builtin) a -> { for (Object o : in.iterate(arg(a, 0, "any"))) if (Interpreter.truthy(o)) return true; return false; });
         g.put("all", (Builtin) a -> { for (Object o : in.iterate(arg(a, 0, "all"))) if (!Interpreter.truthy(o)) return false; return true; });
         g.put("slice", (Builtin) a -> new Interpreter.SliceSpec(a.get(0), a.get(1), a.get(2)));
+        g.put("map", (Builtin) a -> {
+            Builtin f = fn(arg(a, 0, "map"), "map");
+            List<Object> r = new ArrayList<>();
+            for (Object o : in.iterate(arg(a, 1, "map"))) r.add(f.call(new ArrayList<>(List.of(o))));
+            return r;
+        });
+        g.put("filter", (Builtin) a -> {
+            Object fo = arg(a, 0, "filter");
+            Builtin f = fo == null ? null : fn(fo, "filter");
+            List<Object> r = new ArrayList<>();
+            for (Object o : in.iterate(arg(a, 1, "filter"))) {
+                if (Interpreter.truthy(f == null ? o : f.call(new ArrayList<>(List.of(o))))) r.add(o);
+            }
+            return r;
+        });
+        g.put("reduce", (Builtin) a -> {
+            Builtin f = fn(arg(a, 0, "reduce"), "reduce");
+            java.util.Iterator<Object> it = in.iterate(arg(a, 1, "reduce")).iterator();
+            Object acc;
+            if (a.size() > 2) acc = a.get(2);
+            else if (it.hasNext()) acc = it.next();
+            else throw new PyException("TypeError", "reduce() of empty sequence with no initial value");
+            while (it.hasNext()) acc = f.call(new ArrayList<>(List.of(acc, it.next())));
+            return acc;
+        });
+        g.put("compose", (Builtin) a -> {
+            List<Builtin> fs = new ArrayList<>();
+            for (Object o : a) fs.add(fn(o, "compose"));
+            return (Builtin) x -> {
+                if (fs.isEmpty()) return arg(x, 0, "compose");
+                Object v = null;
+                for (int i = fs.size() - 1; i >= 0; i--) v = fs.get(i).call(i == fs.size() - 1 ? x : new ArrayList<>(List.of(v)));
+                return v;
+            };
+        });
+        g.put("partial", (Builtin) a -> {
+            Builtin f = fn(arg(a, 0, "partial"), "partial");
+            List<Object> bound = new ArrayList<>(a.subList(1, a.size()));
+            return (Builtin) x -> { List<Object> all = new ArrayList<>(bound); all.addAll(x); return f.call(all); };
+        });
+        g.put("pipe", (Builtin) a -> {
+            Object v = arg(a, 0, "pipe");
+            for (int i = 1; i < a.size(); i++) v = fn(a.get(i), "pipe").call(new ArrayList<>(List.of(v)));
+            return v;
+        });
         for (String kind : new String[]{"Exception", "ValueError", "TypeError", "KeyError", "IndexError",
                 "RuntimeError", "ZeroDivisionError", "ArithmeticError", "PermissionError", "LookupError",
                 "OverflowError", "AssertionError", "NameError", "AttributeError", "RecursionError", "IOError", "NetworkError", "TimeoutError", "ContractError", "PreconditionError", "PostconditionError", "InvariantError", "VariantError"}) {
             g.put(kind, (Builtin) a -> new PyError(kind, a.isEmpty() ? "" : Interpreter.str(a.get(0))));
         }
+    }
+
+    private static Builtin fn(Object o, String name) {
+        if (o instanceof Builtin b) return b;
+        throw new PyException("TypeError", name + "() argument is not callable");
     }
 
     private static Object arg(List<Object> a, int i, String fn) {
