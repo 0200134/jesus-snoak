@@ -11,6 +11,11 @@ list/dict/tuple, slicing, common builtins and str/list/dict methods. Error handl
 `assert`, and an exception hierarchy (`ArithmeticError`, `LookupError`, ...). `runSafe` never throws and keeps partial output.
 Rust-style lifetimes are parsed and checked, then erased: `def f<'a>(x: &'a list, y: &'a list) -> &'a list:`
 (undeclared, unbound or ambiguous elided return lifetimes are `SyntaxError`s).
+Networking (off by default; `engine.withNet(NetPolicy...)` or `snoak.python.net.*`) gives scripts a `net` object of
+chainable blocks: `net.get(url).header(k, v).send().pipe(ch)`, `net.post(url, obj).send().json()`, and in-process
+`net.channel([name])` with `send/recv/drain/size/close/pipe`. HTTP reaches only `allowed-hosts` (https unless
+`allow-http`), never follows redirects, rejects private/loopback addresses unless `allow-private-addresses`, and is
+capped by `max-requests`, `max-response-bytes` and `timeout-millis`. Failures raise catchable `NetworkError`/`TimeoutError`.
 No `import`, file, network or reflection access.
 `Limits` caps steps, call depth, wall time, output and collection size; `LimitError` cannot be caught by scripts.
 

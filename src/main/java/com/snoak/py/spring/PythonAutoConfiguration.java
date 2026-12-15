@@ -26,7 +26,7 @@ public class PythonAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public PythonEngine pythonEngine(PythonProperties props) {
-        return new PythonEngine(props.toLimits());
+        return new PythonEngine(props.toLimits()).withNet(props.getNet().toPolicy());
     }
 
     @Bean

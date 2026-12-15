@@ -59,6 +59,20 @@ except AssertionError as e:
     }
 
     @Test
+    void networkBlocksAreOffByDefaultAndPolicyChecked() {
+        assertEquals("NameError", assertThrows(PyException.class, () -> engine.run("net.channel()")).kind());
+        PythonEngine e = new PythonEngine(Limits.defaults()).withNet(NetPolicy.channelsOnly());
+        assertEquals("[1, 2] 2\n", e.run("a = net.channel('x')\nb = net.channel()\n"
+                + "a.send(1).send(2)\nnet.channel('x').pipe(b)\nprint(b.drain(), a.size() + 2)").output());
+        assertEquals("caught\n", e.run("try:\n    net.get('https://example.com')\nexcept NetworkError:\n    print('caught')").output());
+        PythonEngine w = new PythonEngine(Limits.defaults()).withNet(NetPolicy.allow("example.com"));
+        for (String url : new String[]{"https://evil.test/", "http://example.com/", "https://example.com@evil.test/",
+                "https://localhost/"}) {
+            assertEquals("NetworkError", assertThrows(PyException.class, () -> w.run("net.get('" + url + "')")).kind(), url);
+        }
+    }
+
+    @Test
     void functionsLoopsAndFStrings() {
         assertEquals("55\nfib=[0, 1, 1, 2, 3, 5]\n", out("""
                 def fib(n):

@@ -15,6 +15,12 @@ final class Interpreter {
     /** Host- or built-in function. */
     interface Builtin { Object call(List<Object> args); }
 
+    /** Host-provided object with script-callable methods (network blocks). */
+    interface Native {
+        String typeName();
+        Object call(String method, List<Object> args);
+    }
+
     static final class PyTuple extends ArrayList<Object> {
         PyTuple(List<Object> src) { super(src); }
     }
@@ -247,7 +253,7 @@ final class Interpreter {
             Map.entry("RuntimeError", "Exception"), Map.entry("RecursionError", "RuntimeError"),
             Map.entry("PermissionError", "Exception"), Map.entry("AssertionError", "Exception"),
             Map.entry("NameError", "Exception"), Map.entry("AttributeError", "Exception"),
-            Map.entry("IOError", "Exception"), Map.entry("InternalError", "Exception"));
+            Map.entry("IOError", "Exception"), Map.entry("NetworkError", "Exception"), Map.entry("TimeoutError", "NetworkError"), Map.entry("InternalError", "Exception"));
 
     // Sandbox limit errors must never be swallowed by guest code.
     private static boolean catchable(PyException pe, List<String> types) {
@@ -556,6 +562,7 @@ final class Interpreter {
         if (v instanceof Map) return "dict";
         if (v instanceof PyRange) return "range";
         if (v instanceof PyError) return "exception";
+        if (v instanceof Native n) return n.typeName();
         return "function";
     }
 
@@ -609,4 +616,6 @@ final class Interpreter {
     }
 
     Limits limits() { return limits; }
+
+    long remainingMillis() { return deadline == Long.MAX_VALUE ? Long.MAX_VALUE : (deadline - System.nanoTime()) / 1_000_000L; }
 }

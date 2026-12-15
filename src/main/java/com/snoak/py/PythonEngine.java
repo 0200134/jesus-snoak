@@ -17,7 +17,15 @@ public final class PythonEngine {
 
     public PythonEngine() { this(Limits.defaults()); }
 
+    private NetPolicy net = NetPolicy.disabled();
+
     public PythonEngine(Limits limits) { this.limits = limits; }
+
+    /** Enables the script-visible {@code net} object under the given policy (off by default). */
+    public PythonEngine withNet(NetPolicy policy) {
+        this.net = policy == null ? NetPolicy.disabled() : policy;
+        return this;
+    }
 
     /** Exposes a host (Java) function to scripts, e.g. to call a Spring bean. */
     public PythonEngine register(String name, Function<Object[], Object> fn) {
@@ -61,9 +69,10 @@ public final class PythonEngine {
                 variables.forEach((k, v) -> host.put(k, normalize(v)));
                 hostFunctions.forEach((k, f) -> host.put(k, (Interpreter.Builtin) args -> f.apply(args.toArray())));
                 Interpreter in = new Interpreter(limits, out, host);
+                if (net.enabled()) in.globals().put("net", new Net.Namespace(net, in::remainingMillis));
                 in.run(new Parser(source).parseProgram());
                 Map<String, Object> g = new LinkedHashMap<>();
-                in.globals().forEach((k, v) -> { if (!(v instanceof Interpreter.Builtin) && !k.startsWith("_")) g.put(k, v); });
+                in.globals().forEach((k, v) -> { if (!(v instanceof Interpreter.Builtin) && !(v instanceof Interpreter.Native) && !k.startsWith("_")) g.put(k, v); });
                 outcome.set(g);
             } catch (Throwable e) {
                 outcome.set(e);
