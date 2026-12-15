@@ -1,0 +1,44 @@
+package com.snoak.py;
+
+import java.util.List;
+
+/** AST node definitions. */
+final class Ast {
+    private Ast() {}
+
+    sealed interface Expr permits Const, Name, Bin, Un, Logic, Compare, Call, Index, Attr, ListLit, DictLit,
+            Tuple, IfExp, Lambda, FString {}
+
+    record Const(Object value) implements Expr {}
+    record Name(String id, int line) implements Expr {}
+    record Bin(String op, Expr l, Expr r, int line) implements Expr {}
+    record Un(String op, Expr e, int line) implements Expr {}
+    record Logic(boolean and, Expr l, Expr r) implements Expr {}
+    record Compare(Expr first, List<String> ops, List<Expr> rest, int line) implements Expr {}
+    record Call(Expr fn, List<Expr> args, int line) implements Expr {}
+    record Index(Expr target, Expr index, int line) implements Expr {}
+    record Attr(Expr target, String name, int line) implements Expr {}
+    record ListLit(List<Expr> items) implements Expr {}
+    record DictLit(List<Expr> keys, List<Expr> values) implements Expr {}
+    record Tuple(List<Expr> items) implements Expr {}
+    record IfExp(Expr cond, Expr a, Expr b) implements Expr {}
+    record Lambda(List<String> params, Expr body) implements Expr {}
+    record FString(List<Object> parts) implements Expr {} // String literals and Expr
+
+    sealed interface Stmt permits ExprStmt, Assign, AugAssign, If, While, For, Def, Return, Break, Continue, Pass,
+            Try, Raise {}
+
+    record ExprStmt(Expr e) implements Stmt {}
+    record Assign(Expr target, Expr value, int line) implements Stmt {}
+    record AugAssign(Expr target, String op, Expr value, int line) implements Stmt {}
+    record If(Expr cond, List<Stmt> then, List<Stmt> orElse) implements Stmt {}
+    record While(Expr cond, List<Stmt> body) implements Stmt {}
+    record For(Expr target, Expr iter, List<Stmt> body, int line) implements Stmt {}
+    record Def(String name, List<String> params, List<Expr> defaults, List<Stmt> body) implements Stmt {}
+    record Return(Expr value) implements Stmt {}
+    record Break() implements Stmt {}
+    record Continue() implements Stmt {}
+    record Pass() implements Stmt {}
+    record Try(List<Stmt> body, String excType, String excVar, List<Stmt> handler, List<Stmt> fin) implements Stmt {}
+    record Raise(Expr value, int line) implements Stmt {}
+}

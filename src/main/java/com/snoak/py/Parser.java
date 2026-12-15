@@ -1,0 +1,403 @@
+package com.snoak.py;
+
+import com.snoak.py.Ast.*;
+import com.snoak.py.Lexer.T;
+import com.snoak.py.Lexer.Token;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Recursive-descent parser producing an AST from tokens. */
+final class Parser {
+    private final List<Token> toks;
+    private int p;
+
+    Parser(String src) { this.toks = new Lexer(src).lex(); }
+
+    List<Stmt> parseProgram() {
+        List<Stmt> out = new ArrayList<>();
+        while (peek().type() != T.EOF) {
+            if (peek().type() == T.NEWLINE) { p++; continue; }
+            statement(out);
+        }
+        return out;
+    }
+
+    static Expr parseExpression(String src, int line) {
+        Parser ps = new Parser(src.strip());
+        Expr e = ps.exprList();
+        if (ps.peek().type() != T.NEWLINE && ps.peek().type() != T.EOF) throw ps.err("invalid expression in f-string");
+        return e;
+    }
+
+    private Token peek() { return toks.get(p); }
+    private Token next() { return toks.get(p++); }
+    private boolean at(String s) { return peek().is(s); }
+    private boolean accept(String s) { if (at(s)) { p++; return true; } return false; }
+
+    private PyException err(String msg) { return new PyException("SyntaxError", msg, peek().line()); }
+
+    private Token expect(String s) {
+        if (!at(s)) throw err("expected '" + s + "' but found '" + peek().text() + "'");
+        return next();
+    }
+
+    private String ident() {
+        if (peek().type() != T.NAME) throw err("expected identifier");
+        return next().text();
+    }
+
+    private void endSimple() {
+        if (peek().type() == T.NEWLINE) p++;
+        else if (peek().type() != T.EOF && !at(";")) throw err("unexpected '" + peek().text() + "'");
+    }
+
+    private List<Stmt> block() {
+        expect(":");
+        List<Stmt> body = new ArrayList<>();
+        if (peek().type() == T.NEWLINE) {
+            p++;
+            if (peek().type() != T.INDENT) throw err("expected an indented block");
+            p++;
+            while (peek().type() != T.DEDENT && peek().type() != T.EOF) {
+                if (peek().type() == T.NEWLINE) { p++; continue; }
+                statement(body);
+            }
+            if (peek().type() == T.DEDENT) p++;
+        } else {
+            statement(body);
+        }
+        return body;
+    }
+
+    private void statement(List<Stmt> out) {
+        Token t = peek();
+        int line = t.line();
+        if (t.type() == T.KW) {
+            switch (t.text()) {
+                case "if" -> { p++; out.add(ifRest()); return; }
+                case "while" -> { p++; Expr c = expr(); out.add(new While(c, block())); return; }
+                case "for" -> {
+                    p++;
+                    Expr target = targetList();
+                    expect("in");
+                    Expr iter = exprList();
+                    out.add(new For(target, iter, block(), line));
+                    return;
+                }
+                case "def" -> { p++; out.add(def()); return; }
+                case "try" -> { p++; out.add(tryStmt()); return; }
+                default -> { }
+            }
+        }
+        while (true) {
+            out.add(simple());
+            if (accept(";")) {
+                if (peek().type() == T.NEWLINE || peek().type() == T.EOF) { endSimple(); return; }
+                continue;
+            }
+            endSimple();
+            return;
+        }
+    }
+
+    private Stmt ifRest() {
+        Expr c = expr();
+        List<Stmt> then = block();
+        List<Stmt> orElse = new ArrayList<>();
+        if (accept("elif")) orElse.add(ifRest());
+        else if (accept("else")) orElse = block();
+        return new If(c, then, orElse);
+    }
+
+    private Stmt def() {
+        String name = ident();
+        expect("(");
+        List<String> params = new ArrayList<>();
+        List<Expr> defaults = new ArrayList<>();
+        while (!at(")")) {
+            params.add(ident());
+            defaults.add(accept("=") ? expr() : null);
+            if (!accept(",")) break;
+        }
+        expect(")");
+        if (accept("->")) expr();
+        return new Def(name, params, defaults, block());
+    }
+
+    private Stmt tryStmt() {
+        List<Stmt> body = block();
+        String type = null, var = null;
+        List<Stmt> handler = null, fin = null;
+        if (accept("except")) {
+            if (!at(":")) {
+                type = ident();
+                if (accept("as")) var = ident();
+            }
+            handler = block();
+        }
+        if (accept("finally")) fin = block();
+        if (handler == null && fin == null) throw err("try requires except or finally");
+        return new Try(body, type, var, handler, fin);
+    }
+
+    private Stmt simple() {
+        Token t = peek();
+        int line = t.line();
+        if (t.type() == T.KW) {
+            switch (t.text()) {
+                case "pass" -> { p++; return new Pass(); }
+                case "break" -> { p++; return new Break(); }
+                case "continue" -> { p++; return new Continue(); }
+                case "return" -> {
+                    p++;
+                    boolean none = peek().type() == T.NEWLINE || peek().type() == T.EOF || at(";");
+                    return new Return(none ? null : exprList());
+                }
+                case "raise" -> {
+                    p++;
+                    boolean none = peek().type() == T.NEWLINE || peek().type() == T.EOF;
+                    return new Raise(none ? null : expr(), line);
+                }
+                default -> { }
+            }
+        }
+        Expr e = exprList();
+        if (at("=")) {
+            List<Expr> chain = new ArrayList<>(List.of(e));
+            while (accept("=")) chain.add(exprList());
+            Expr value = chain.remove(chain.size() - 1);
+            // a = b = v assigns right-to-left via nested statements is unnecessary; evaluate once
+            Stmt first = new Assign(chain.get(0), value, line);
+            if (chain.size() == 1) { checkTarget(chain.get(0)); return first; }
+            throw err("chained assignment is not supported");
+        }
+        for (String op : new String[]{"+=", "-=", "*=", "/=", "//=", "%=", "**="}) {
+            if (at(op)) {
+                p++;
+                checkTarget(e);
+                return new AugAssign(e, op.substring(0, op.length() - 1), exprList(), line);
+            }
+        }
+        return new ExprStmt(e);
+    }
+
+    private void checkTarget(Expr e) {
+        if (e instanceof Name || e instanceof Index) return;
+        if (e instanceof Tuple tu) { tu.items().forEach(this::checkTarget); return; }
+        throw err("cannot assign to expression");
+    }
+
+    private Expr targetList() {
+        Expr first = postfix();
+        if (!at(",")) { checkTarget(first); return first; }
+        List<Expr> items = new ArrayList<>(List.of(first));
+        while (accept(",")) { if (at("in")) break; items.add(postfix()); }
+        Expr t = new Tuple(items);
+        checkTarget(t);
+        return t;
+    }
+
+    private Expr exprList() {
+        Expr first = expr();
+        if (!at(",")) return first;
+        List<Expr> items = new ArrayList<>(List.of(first));
+        while (accept(",")) {
+            if (peek().type() == T.NEWLINE || peek().type() == T.EOF || at("=") || at(")")) break;
+            items.add(expr());
+        }
+        return new Tuple(items);
+    }
+
+    Expr expr() {
+        if (at("lambda")) {
+            p++;
+            List<String> params = new ArrayList<>();
+            while (!at(":")) { params.add(ident()); if (!accept(",")) break; }
+            expect(":");
+            return new Lambda(params, expr());
+        }
+        Expr a = or();
+        if (accept("if")) {
+            Expr c = or();
+            expect("else");
+            return new IfExp(c, a, expr());
+        }
+        return a;
+    }
+
+    private Expr or() {
+        Expr l = and();
+        while (accept("or")) l = new Logic(false, l, and());
+        return l;
+    }
+
+    private Expr and() {
+        Expr l = not();
+        while (accept("and")) l = new Logic(true, l, not());
+        return l;
+    }
+
+    private Expr not() {
+        if (at("not")) { int line = next().line(); return new Un("not", not(), line); }
+        return comparison();
+    }
+
+    private Expr comparison() {
+        Expr first = arith();
+        List<String> ops = new ArrayList<>();
+        List<Expr> rest = new ArrayList<>();
+        int line = peek().line();
+        while (true) {
+            String op = null;
+            if (at("==") || at("!=") || at("<") || at(">") || at("<=") || at(">=")) op = next().text();
+            else if (at("in")) { p++; op = "in"; }
+            else if (at("not") && toks.get(p + 1).is("in")) { p += 2; op = "not in"; }
+            else if (at("is")) { p++; op = accept("not") ? "is not" : "is"; }
+            if (op == null) break;
+            ops.add(op);
+            rest.add(arith());
+        }
+        return ops.isEmpty() ? first : new Compare(first, ops, rest, line);
+    }
+
+    private Expr arith() {
+        Expr l = term();
+        while (at("+") || at("-")) { Token o = next(); l = new Bin(o.text(), l, term(), o.line()); }
+        return l;
+    }
+
+    private Expr term() {
+        Expr l = unary();
+        while (at("*") || at("/") || at("//") || at("%")) { Token o = next(); l = new Bin(o.text(), l, unary(), o.line()); }
+        return l;
+    }
+
+    private Expr unary() {
+        if (at("-") || at("+")) { Token o = next(); return new Un(o.text(), unary(), o.line()); }
+        return power();
+    }
+
+    private Expr power() {
+        Expr base = postfix();
+        if (at("**")) { Token o = next(); return new Bin("**", base, unary(), o.line()); }
+        return base;
+    }
+
+    private Expr postfix() {
+        Expr e = atom();
+        while (true) {
+            int line = peek().line();
+            if (accept("(")) {
+                List<Expr> args = new ArrayList<>();
+                while (!at(")")) { args.add(expr()); if (!accept(",")) break; }
+                expect(")");
+                e = new Call(e, args, line);
+            } else if (accept("[")) {
+                Expr idx = slice();
+                expect("]");
+                e = new Index(e, idx, line);
+            } else if (accept(".")) {
+                e = new Attr(e, ident(), line);
+            } else return e;
+        }
+    }
+
+    // A slice is represented as a Call to the internal "slice" pseudo-function.
+    private Expr slice() {
+        Expr lo = at(":") ? null : expr();
+        if (!at(":")) return lo;
+        p++;
+        Expr hi = at(":") || at("]") ? null : expr();
+        Expr step = null;
+        if (accept(":")) step = at("]") ? null : expr();
+        return new Call(new Name("slice", 0),
+                new ArrayList<>(java.util.Arrays.asList(lo == null ? new Const(null) : lo,
+                        hi == null ? new Const(null) : hi, step == null ? new Const(null) : step)), 0);
+    }
+
+    private Expr atom() {
+        Token t = next();
+        switch (t.type()) {
+            case NUM -> {
+                String s = t.text().substring(1);
+                try {
+                    return new Const(t.text().charAt(0) == 'f' ? (Object) Double.parseDouble(s) : (Object) Long.parseLong(s));
+                } catch (NumberFormatException e) {
+                    throw new PyException("SyntaxError", "invalid number " + s, t.line());
+                }
+            }
+            case STR -> {
+                StringBuilder sb = new StringBuilder(t.text());
+                while (peek().type() == T.STR) sb.append(next().text());
+                return new Const(sb.toString());
+            }
+            case FSTR -> { return fstring(t); }
+            case NAME -> { return new Name(t.text(), t.line()); }
+            case KW -> {
+                switch (t.text()) {
+                    case "True" -> { return new Const(Boolean.TRUE); }
+                    case "False" -> { return new Const(Boolean.FALSE); }
+                    case "None" -> { return new Const(null); }
+                    default -> { }
+                }
+            }
+            case OP -> {
+                if (t.text().equals("(")) {
+                    if (accept(")")) return new Tuple(new ArrayList<>());
+                    Expr e = expr();
+                    if (at(",")) {
+                        List<Expr> items = new ArrayList<>(List.of(e));
+                        while (accept(",")) { if (at(")")) break; items.add(expr()); }
+                        e = new Tuple(items);
+                    }
+                    expect(")");
+                    return e;
+                }
+                if (t.text().equals("[")) {
+                    List<Expr> items = new ArrayList<>();
+                    while (!at("]")) { items.add(expr()); if (!accept(",")) break; }
+                    expect("]");
+                    return new ListLit(items);
+                }
+                if (t.text().equals("{")) {
+                    List<Expr> ks = new ArrayList<>(), vs = new ArrayList<>();
+                    while (!at("}")) {
+                        ks.add(expr());
+                        expect(":");
+                        vs.add(expr());
+                        if (!accept(",")) break;
+                    }
+                    expect("}");
+                    return new DictLit(ks, vs);
+                }
+            }
+            default -> { }
+        }
+        throw new PyException("SyntaxError", "unexpected '" + t.text() + "'", t.line());
+    }
+
+    private Expr fstring(Token t) {
+        String s = t.text();
+        List<Object> parts = new ArrayList<>();
+        StringBuilder lit = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '{' && i + 1 < s.length() && s.charAt(i + 1) == '{') { lit.append('{'); i++; }
+            else if (c == '}' && i + 1 < s.length() && s.charAt(i + 1) == '}') { lit.append('}'); i++; }
+            else if (c == '{') {
+                int depth = 1, j = i + 1;
+                while (j < s.length() && depth > 0) {
+                    if (s.charAt(j) == '{') depth++;
+                    else if (s.charAt(j) == '}') depth--;
+                    j++;
+                }
+                if (depth != 0) throw new PyException("SyntaxError", "unterminated f-string expression", t.line());
+                if (!lit.isEmpty()) { parts.add(lit.toString()); lit.setLength(0); }
+                parts.add(parseExpression(s.substring(i + 1, j - 1), t.line()));
+                i = j - 1;
+            } else lit.append(c);
+        }
+        if (!lit.isEmpty()) parts.add(lit.toString());
+        return new FString(parts);
+    }
+}
