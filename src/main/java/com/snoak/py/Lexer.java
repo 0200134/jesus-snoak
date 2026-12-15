@@ -8,7 +8,7 @@ import java.util.Set;
 
 /** Converts Python-style source (indentation-significant) into tokens. */
 final class Lexer {
-    enum T { NUM, STR, FSTR, NAME, KW, OP, NEWLINE, INDENT, DEDENT, EOF }
+    enum T { NUM, STR, FSTR, NAME, KW, OP, NEWLINE, INDENT, DEDENT, EOF, LIFETIME }
 
     record Token(T type, String text, int line) {
         boolean is(String s) { return (type == T.OP || type == T.KW) && text.equals(s); }
@@ -16,9 +16,9 @@ final class Lexer {
 
     static final Set<String> KEYWORDS = Set.of("def", "return", "if", "elif", "else", "while", "for", "in",
             "break", "continue", "pass", "and", "or", "not", "True", "False", "None", "try", "except",
-            "finally", "raise", "as", "lambda", "is");
+            "finally", "raise", "as", "lambda", "is", "assert");
     private static final String[] OPS = {"**=", "//=", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=",
-            "**", "//", "->", "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}", ",", ":", ".", ";"};
+            "**", "//", "->", "&", "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}", ",", ":", ".", ";"};
 
     private final String src;
     private int pos;
@@ -57,6 +57,7 @@ final class Lexer {
             else if (c == '#') skipComment();
             else if (c == '\\' && pos + 1 < src.length() && src.charAt(pos + 1) == '\n') { pos += 2; line++; }
             else if (Character.isDigit(c) || (c == '.' && pos + 1 < src.length() && Character.isDigit(src.charAt(pos + 1)))) number();
+            else if (c == '\'' && lifetimeAhead()) lifetime();
             else if (c == '"' || c == '\'') string(false);
             else if ((c == 'f' || c == 'F') && pos + 1 < src.length() && (src.charAt(pos + 1) == '"' || src.charAt(pos + 1) == '\'')) { pos++; string(true); }
             else if (Character.isLetter(c) || c == '_') name();
@@ -69,7 +70,31 @@ final class Lexer {
     }
 
     private void newline() {
+        defLine = false;
         if (!out.isEmpty() && out.get(out.size() - 1).type() != T.NEWLINE) out.add(new Token(T.NEWLINE, "", line));
+    }
+
+    private boolean defLine;
+
+    /** Rust-style lifetime ('a) is recognised only on a def line, where a string could not appear in that position. */
+    private boolean lifetimeAhead() {
+        if (!defLine || out.isEmpty() || pos + 1 >= src.length()) return false;
+        char f = src.charAt(pos + 1);
+        if (!(Character.isLetter(f) || f == '_')) return false;
+        int e = pos + 1;
+        while (e < src.length() && (Character.isLetterOrDigit(src.charAt(e)) || src.charAt(e) == '_')) e++;
+        if (e < src.length() && src.charAt(e) == '\'') return false;
+        Token prev = out.get(out.size() - 1);
+        if (prev.is("&")) return true;
+        if (!(prev.is("<") || prev.is(",") || prev.is(":"))) return false;
+        while (e < src.length() && src.charAt(e) == ' ') e++;
+        return e < src.length() && ",>:".indexOf(src.charAt(e)) >= 0;
+    }
+
+    private void lifetime() {
+        int s = ++pos;
+        while (pos < src.length() && (Character.isLetterOrDigit(src.charAt(pos)) || src.charAt(pos) == '_')) pos++;
+        out.add(new Token(T.LIFETIME, src.substring(s, pos), line));
     }
 
     private void skipComment() { while (pos < src.length() && src.charAt(pos) != '\n') pos++; }
@@ -129,6 +154,8 @@ final class Lexer {
         int s = pos;
         while (pos < src.length() && (Character.isLetterOrDigit(src.charAt(pos)) || src.charAt(pos) == '_')) pos++;
         String t = src.substring(s, pos);
+        if (t.equals("def") && (out.isEmpty() || out.get(out.size() - 1).type() == T.NEWLINE
+                || out.get(out.size() - 1).type() == T.INDENT || out.get(out.size() - 1).type() == T.DEDENT)) defLine = true;
         out.add(new Token(KEYWORDS.contains(t) ? T.KW : T.NAME, t, line));
     }
 

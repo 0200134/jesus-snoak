@@ -70,6 +70,21 @@ public final class ResilientPythonExecutor {
                         CircuitBreaker.decorateSupplier(breaker, () -> engine.run(source, variables)))).get();
     }
 
+    /** Never throws: script errors, saturation and an open circuit are all reported as a failed Outcome. */
+    public PythonEngine.Outcome runSafe(String source, Map<String, ?> variables) {
+        try {
+            PythonEngine.Result r = run(source, variables);
+            return new PythonEngine.Outcome(true, r.output(), r.globals(), null, null, 0);
+        } catch (io.github.resilience4j.bulkhead.BulkheadFullException
+                 | io.github.resilience4j.circuitbreaker.CallNotPermittedException e) {
+            return new PythonEngine.Outcome(false, "", Map.of(), "Unavailable", "service busy or temporarily unavailable", 0);
+        } catch (PyException e) {
+            return new PythonEngine.Outcome(false, "", Map.of(), e.kind(), e.getMessage(), e.line());
+        } catch (RuntimeException e) {
+            return new PythonEngine.Outcome(false, "", Map.of(), "InternalError", "internal error", 0);
+        }
+    }
+
     public Bulkhead bulkhead() { return bulkhead; }
 
     public CircuitBreaker circuitBreaker() { return breaker; }

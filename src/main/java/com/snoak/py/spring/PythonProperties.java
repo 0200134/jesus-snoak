@@ -15,6 +15,7 @@ public class PythonProperties {
     private int maxSourceChars = 100_000;
     private final Web web = new Web();
     private final Resilience resilience = new Resilience();
+    private final Net net = new Net();
 
     public Limits toLimits() {
         return Limits.defaults().withMaxSteps(maxSteps).withMaxCallDepth(maxCallDepth)
@@ -33,6 +34,50 @@ public class PythonProperties {
     public void setMaxSourceChars(int v) { this.maxSourceChars = v; }
     public Web getWeb() { return web; }
     public Resilience getResilience() { return resilience; }
+    public Net getNet() { return net; }
+
+    /** Script networking ({@code snoak.python.net.*}); off by default. */
+    public static class Net {
+        private boolean enabled = false;
+        private java.util.Set<String> allowedHosts = new java.util.LinkedHashSet<>();
+        private boolean allowHttp = false;
+        private boolean allowPrivateAddresses = false;
+        private int maxRequests = 10;
+        private long maxResponseBytes = 1_048_576L;
+        private long timeoutMillis = 5_000L;
+        private String proxyHost = "";
+        private int proxyPort = 0;
+        private java.util.Set<String> vpnNetworks = new java.util.LinkedHashSet<>();
+
+        public com.snoak.py.NetPolicy toPolicy() {
+            return com.snoak.py.NetPolicy.disabled().withEnabled(enabled).withAllowedHosts(allowedHosts)
+                    .withAllowHttp(allowHttp).withAllowPrivateAddresses(allowPrivateAddresses)
+                    .withMaxRequests(maxRequests).withMaxResponseBytes(maxResponseBytes).withTimeoutMillis(timeoutMillis)
+                    .withProxy(proxyHost, proxyPort).withVpnNetworks(vpnNetworks);
+        }
+
+        public String getProxyHost() { return proxyHost; }
+        public void setProxyHost(String v) { this.proxyHost = v; }
+        public int getProxyPort() { return proxyPort; }
+        public void setProxyPort(int v) { this.proxyPort = v; }
+        public java.util.Set<String> getVpnNetworks() { return vpnNetworks; }
+        public void setVpnNetworks(java.util.Set<String> v) { this.vpnNetworks = v; }
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean v) { this.enabled = v; }
+        public java.util.Set<String> getAllowedHosts() { return allowedHosts; }
+        public void setAllowedHosts(java.util.Set<String> v) { this.allowedHosts = v; }
+        public boolean isAllowHttp() { return allowHttp; }
+        public void setAllowHttp(boolean v) { this.allowHttp = v; }
+        public boolean isAllowPrivateAddresses() { return allowPrivateAddresses; }
+        public void setAllowPrivateAddresses(boolean v) { this.allowPrivateAddresses = v; }
+        public int getMaxRequests() { return maxRequests; }
+        public void setMaxRequests(int v) { this.maxRequests = v; }
+        public long getMaxResponseBytes() { return maxResponseBytes; }
+        public void setMaxResponseBytes(long v) { this.maxResponseBytes = v; }
+        public long getTimeoutMillis() { return timeoutMillis; }
+        public void setTimeoutMillis(long v) { this.timeoutMillis = v; }
+    }
 
     public static class Web {
         /** Expose the REST endpoint. Off by default: it executes caller-supplied code, so secure it before enabling. */

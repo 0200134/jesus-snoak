@@ -49,6 +49,9 @@ public class PythonController {
                 default -> HttpStatus.BAD_REQUEST;
             };
             return ResponseEntity.status(status).body(new RunResponse("", Map.of(), e.getMessage(), e.line() > 0 ? e.line() : null));
+        } catch (RuntimeException e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(new RunResponse("", Map.of(), "internal error", null));
         }
     }
 }

@@ -4,7 +4,9 @@ import com.snoak.py.Ast.*;
 import com.snoak.py.Lexer.T;
 import com.snoak.py.Lexer.Token;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Recursive-descent parser producing an AST from tokens. */
 final class Parser {
@@ -52,6 +54,17 @@ final class Parser {
     }
 
     private List<Stmt> block() {
+        Ctx saved = cur;
+        cur = next;
+        next = Ctx.NONE;
+        try {
+            return blockBody();
+        } finally {
+            cur = saved;
+        }
+    }
+
+    private List<Stmt> blockBody() {
         expect(":");
         List<Stmt> body = new ArrayList<>();
         if (peek().type() == T.NEWLINE) {
@@ -69,19 +82,79 @@ final class Parser {
         return body;
     }
 
+    private enum Ctx { NONE, DEF, LOOP }
+    private Ctx cur = Ctx.NONE, next = Ctx.NONE;
+    private static final Set<String> CONTRACT_WORDS = Set.of("requires", "ensures", "invariant", "decreases");
+
+    // Contract clauses read like `requires x >= 0`; the following token can never continue a normal expression statement.
+    private boolean contractAhead() {
+        Token t = peek();
+        if (t.type() != T.NAME || !CONTRACT_WORDS.contains(t.text()) || p + 1 >= toks.size()) return false;
+        Token n = toks.get(p + 1);
+        return n.type() == T.NAME || n.type() == T.NUM || n.type() == T.STR || n.type() == T.FSTR
+                || (n.type() == T.KW && Set.of("not", "True", "False", "None", "lambda").contains(n.text()));
+    }
+
+    private Stmt contractStmt() {
+        Token kw = next();
+        boolean fn = kw.text().equals("requires") || kw.text().equals("ensures");
+        if (cur != (fn ? Ctx.DEF : Ctx.LOOP)) {
+            throw new PyException("SyntaxError", "'" + kw.text() + "' is only allowed directly in a "
+                    + (fn ? "function" : "loop") + " body", kw.line());
+        }
+        int from = p;
+        Expr e = expr();
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < p; i++) {
+            Token k = toks.get(i);
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(switch (k.type()) {
+                case NUM -> k.text().substring(1);
+                case STR -> "'" + k.text() + "'";
+                default -> k.text();
+            });
+        }
+        endSimple();
+        return new ContractStmt(kw.text(), new Contract(e, sb.toString(), kw.line()));
+    }
+
+    private List<Stmt> loopBlock() { next = Ctx.LOOP; return block(); }
+
+    /** Moves contract statements of the two given kinds out of a body. */
+    private static List<Stmt> splitContracts(List<Stmt> raw, List<Contract> first, List<Contract> second, String k1, String k2) {
+        List<Stmt> body = new ArrayList<>();
+        for (Stmt st : raw) {
+            if (st instanceof ContractStmt cs) (cs.kind().equals(k1) ? first : second).add(cs.contract());
+            else body.add(st);
+        }
+        return body;
+    }
+
     private void statement(List<Stmt> out) {
         Token t = peek();
         int line = t.line();
+        if (contractAhead()) { out.add(contractStmt()); return; }
         if (t.type() == T.KW) {
             switch (t.text()) {
                 case "if" -> { p++; out.add(ifRest()); return; }
-                case "while" -> { p++; Expr c = expr(); out.add(new While(c, block())); return; }
+                case "while" -> {
+                    p++;
+                    Expr c = expr();
+                    List<Contract> inv = new ArrayList<>(), dec = new ArrayList<>();
+                    List<Stmt> body = splitContracts(loopBlock(), inv, dec, "invariant", "decreases");
+                    if (dec.size() > 1) throw err("at most one 'decreases' clause per loop");
+                    out.add(new While(c, body, inv, dec.isEmpty() ? null : dec.get(0)));
+                    return;
+                }
                 case "for" -> {
                     p++;
                     Expr target = targetList();
                     expect("in");
                     Expr iter = exprList();
-                    out.add(new For(target, iter, block(), line));
+                    List<Contract> inv = new ArrayList<>(), none = new ArrayList<>();
+                    List<Stmt> body = splitContracts(loopBlock(), inv, none, "invariant", "decreases");
+                    if (!none.isEmpty()) throw err("'decreases' is only allowed on while loops (for loops always terminate)");
+                    out.add(new For(target, iter, body, line, inv));
                     return;
                 }
                 case "def" -> { p++; out.add(def()); return; }
@@ -110,34 +183,103 @@ final class Parser {
     }
 
     private Stmt def() {
+        int line = peek().line();
         String name = ident();
+        Set<String> declared = new HashSet<>();
+        if (accept("<")) {
+            List<String[]> bounds = new ArrayList<>();
+            while (!at(">")) {
+                String lt = lifetime();
+                if (!declared.add(lt)) throw err("lifetime name '" + lt + " declared twice");
+                if (accept(":")) {
+                    do { bounds.add(new String[]{lt, lifetime()}); } while (accept("+"));
+                }
+                if (!accept(",")) break;
+            }
+            expect(">");
+            for (String[] b : bounds) {
+                if (!declared.contains(b[1]) && !builtinLifetime(b[1])) throw err("use of undeclared lifetime name '" + b[1]);
+            }
+        }
         expect("(");
         List<String> params = new ArrayList<>();
         List<Expr> defaults = new ArrayList<>();
+        Set<String> paramLifetimes = new HashSet<>();
+        int refParams = 0;
         while (!at(")")) {
             params.add(ident());
+            if (accept(":") && annotation(declared, paramLifetimes) != null) refParams++;
             defaults.add(accept("=") ? expr() : null);
             if (!accept(",")) break;
         }
         expect(")");
-        if (accept("->")) expr();
-        return new Def(name, params, defaults, block());
+        if (accept("->")) {
+            Set<String> used = new HashSet<>();
+            String ret = annotation(declared, used);
+            if (ret != null && ret.isEmpty() && refParams != 1) {
+                throw err("missing lifetime specifier in return type: " + (refParams == 0 ? "no reference parameter to borrow from"
+                        : "cannot infer which of the " + refParams + " reference parameters to borrow from"));
+            }
+            for (String u : used) {
+                if (!builtinLifetime(u) && !paramLifetimes.contains(u)) {
+                    throw err("lifetime '" + u + " in return type is not bound to any parameter");
+                }
+            }
+        }
+        next = Ctx.DEF;
+        List<Contract> req = new ArrayList<>(), ens = new ArrayList<>();
+        List<Stmt> body = splitContracts(block(), req, ens, "requires", "ensures");
+        return new Def(name, params, defaults, body, req, ens, line);
+    }
+
+    private static boolean builtinLifetime(String lt) { return lt.equals("static") || lt.equals("_"); }
+
+    private String lifetime() {
+        if (peek().type() != T.LIFETIME) throw err("expected lifetime like 'a");
+        return next().text();
+    }
+
+    /**
+     * Parses a type annotation, optionally a reference {@code &['a] [mut] type}. Lifetimes are checked against the
+     * declared set and recorded in {@code used}; they are erased at runtime. Returns null for a non-reference type,
+     * otherwise the lifetime name ("" when elided).
+     */
+    private String annotation(Set<String> declared, Set<String> used) {
+        String result = null;
+        if (accept("&")) {
+            result = "";
+            if (peek().type() == T.LIFETIME) {
+                result = next().text();
+                if (!declared.contains(result) && !builtinLifetime(result)) throw err("use of undeclared lifetime name '" + result);
+                used.add(result);
+            }
+            if (peek().type() == T.NAME && peek().text().equals("mut")) p++;
+        }
+        expr();
+        return result;
     }
 
     private Stmt tryStmt() {
         List<Stmt> body = block();
-        String type = null, var = null;
-        List<Stmt> handler = null, fin = null;
-        if (accept("except")) {
+        List<Handler> handlers = new ArrayList<>();
+        List<Stmt> orelse = null, fin = null;
+        while (accept("except")) {
+            List<String> types = new ArrayList<>();
+            String var = null;
             if (!at(":")) {
-                type = ident();
+                if (accept("(")) {
+                    do { types.add(ident()); } while (accept(",") && !at(")"));
+                    expect(")");
+                } else types.add(ident());
                 if (accept("as")) var = ident();
             }
-            handler = block();
+            handlers.add(new Handler(types, var, block()));
+            if (types.isEmpty() && at("except")) throw err("bare 'except:' must be the last handler");
         }
+        if (!handlers.isEmpty() && accept("else")) orelse = block();
         if (accept("finally")) fin = block();
-        if (handler == null && fin == null) throw err("try requires except or finally");
-        return new Try(body, type, var, handler, fin);
+        if (handlers.isEmpty() && fin == null) throw err("try requires except or finally");
+        return new Try(body, handlers, orelse, fin);
     }
 
     private Stmt simple() {
@@ -155,8 +297,15 @@ final class Parser {
                 }
                 case "raise" -> {
                     p++;
-                    boolean none = peek().type() == T.NEWLINE || peek().type() == T.EOF;
-                    return new Raise(none ? null : expr(), line);
+                    boolean none = peek().type() == T.NEWLINE || peek().type() == T.EOF || at(";");
+                    Expr v = none ? null : expr();
+                    if (v != null && peek().type() == T.NAME && peek().text().equals("from")) { p++; expr(); }
+                    return new Raise(v, line);
+                }
+                case "assert" -> {
+                    p++;
+                    Expr cond = expr();
+                    return new Assert(cond, accept(",") ? expr() : null, line);
                 }
                 default -> { }
             }
@@ -208,7 +357,18 @@ final class Parser {
         return new Tuple(items);
     }
 
+    private int nesting;
+
     Expr expr() {
+        if (++nesting > 100) throw err("expression nested too deeply");
+        try {
+            return exprInner();
+        } finally {
+            nesting--;
+        }
+    }
+
+    private Expr exprInner() {
         if (at("lambda")) {
             p++;
             List<String> params = new ArrayList<>();
@@ -273,7 +433,10 @@ final class Parser {
     }
 
     private Expr unary() {
-        if (at("-") || at("+")) { Token o = next(); return new Un(o.text(), unary(), o.line()); }
+        if (at("-") || at("+")) {
+            if (++nesting > 100) throw err("expression nested too deeply");
+            try { Token o = next(); return new Un(o.text(), unary(), o.line()); } finally { nesting--; }
+        }
         return power();
     }
 
@@ -355,7 +518,16 @@ final class Parser {
                 }
                 if (t.text().equals("[")) {
                     List<Expr> items = new ArrayList<>();
-                    while (!at("]")) { items.add(expr()); if (!accept(",")) break; }
+                    if (!at("]")) {
+                        Expr first = expr();
+                        if (at("for")) {
+                            Expr c = new Comp("list", null, first, compClauses(), t.line());
+                            expect("]");
+                            return c;
+                        }
+                        items.add(first);
+                        while (accept(",")) { if (at("]")) break; items.add(expr()); }
+                    }
                     expect("]");
                     return new ListLit(items);
                 }
@@ -365,6 +537,11 @@ final class Parser {
                         ks.add(expr());
                         expect(":");
                         vs.add(expr());
+                        if (ks.size() == 1 && at("for")) {
+                            Expr c = new Comp("dict", ks.get(0), vs.get(0), compClauses(), t.line());
+                            expect("}");
+                            return c;
+                        }
                         if (!accept(",")) break;
                     }
                     expect("}");
@@ -374,6 +551,19 @@ final class Parser {
             default -> { }
         }
         throw new PyException("SyntaxError", "unexpected '" + t.text() + "'", t.line());
+    }
+
+    private List<CompClause> compClauses() {
+        List<CompClause> cs = new ArrayList<>();
+        while (accept("for")) {
+            Expr target = targetList();
+            expect("in");
+            Expr iter = or();
+            Expr cond = accept("if") ? or() : null;
+            cs.add(new CompClause(target, iter, cond));
+            if (cs.size() > 8) throw err("too many comprehension clauses");
+        }
+        return cs;
     }
 
     private Expr fstring(Token t) {

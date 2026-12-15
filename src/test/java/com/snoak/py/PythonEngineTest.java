@@ -2,6 +2,7 @@ package com.snoak.py;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -12,8 +13,109 @@ class PythonEngineTest {
     private String out(String src) { return engine.run(src).output(); }
 
     @Test
+    void functionalStyleComprehensionsAndHigherOrderBuiltins() {
+        assertEquals("[0, 4, 16] {1: 1, 2: 4} [1, 3, 2, 4]\n", out("""
+evens = [x * x for x in range(6) if x % 2 == 0]
+sq = {k: k * k for k in [1, 2]}
+pairs = [a + b for a in [0, 1] for b in [1, 3] if a + b > 0]
+print(evens, sq, pairs)
+"""));
+        assertEquals("30 [2, 4] 12 7\n", out("""
+add = lambda a, b: a + b
+inc = partial(add, 1)
+double = lambda x: x * 2
+print(reduce(add, map(double, [1, 2, 3, 4]), 10), filter(lambda x: x % 2 == 0, [1, 2, 3, 4]), compose(double, inc)(5), pipe(3, inc, double) - 1)
+"""));
+        assertEquals("TypeError", engine.runSafe("reduce(lambda a, b: a, [])", null).errorKind());
+        assertEquals("TypeError", engine.runSafe("map(5, [1])", null).errorKind());
+        assertEquals("NameError", engine.runSafe("[i for i in range(2)]\nprint(i)", null).errorKind());
+        assertEquals("LimitError", new PythonEngine(new Limits(5_000_000L, 200, 2000L, 1_000_000L, 100))
+            .runSafe("[x for x in range(1000)]", null).errorKind());
+    }
+
+    @Test
     void floatsUseFixedPointDecimalArithmetic() {
         assertEquals("0.3 True 0.33\n", out("print(0.1 + 0.2, 0.1 + 0.2 == 0.3, 1.1 * 0.3)"));
+    }
+
+    @Test
+    void richErrorHandling() {
+        assertEquals("arith\nelse\nfin\nrerun\nassert boom\n", out("""
+try:
+    1 / 0
+except (KeyError, ArithmeticError) as e:
+    print("arith")
+try:
+    x = 1
+except ValueError:
+    print("no")
+else:
+    print("else")
+finally:
+    print("fin")
+try:
+    try:
+        int("z")
+    except ValueError:
+        raise
+except Exception:
+    print("rerun")
+try:
+    assert 1 == 2, "boom"
+except AssertionError as e:
+    print("assert", e)
+"""));
+        PythonEngine.Outcome o = engine.runSafe("print('partial')\n1 / 0", null);
+        assertEquals("partial\n", o.output());
+        assertEquals("ZeroDivisionError", o.errorKind());
+    }
+
+    @Test
+    void lifetimeAnnotationsAreCheckedAndErased() {
+        assertEquals("[1, 2]\n", out("def longest<'a>(x: &'a list, y: &'a list) -> &'a list:\n    return x if len(x) < len(y) else y\n"
+                + "print(longest([1, 2], [1, 2, 3]))"));
+        assertEquals("SyntaxError", assertThrows(PyException.class, () -> engine.run("def f(x: &'a list):\n    return x")).kind());
+        assertEquals("SyntaxError", assertThrows(PyException.class,
+                () -> engine.run("def f<'a>(x: &'a list, y: &'a list) -> &list:\n    return x")).kind());
+        assertEquals("a b\n", out("def f(y='a b'):\n    return y\nprint(f())"));
+    }
+
+    @Test
+    void networkBlocksAreOffByDefaultAndPolicyChecked() {
+        assertEquals("NameError", assertThrows(PyException.class, () -> engine.run("net.channel()")).kind());
+        PythonEngine e = new PythonEngine(Limits.defaults()).withNet(NetPolicy.channelsOnly());
+        assertEquals("[1, 2] 2\n", e.run("a = net.channel('x')\nb = net.channel()\n"
+                + "a.send(1).send(2)\nnet.channel('x').pipe(b)\nprint(b.drain(), a.size() + 2)").output());
+        assertEquals("caught\n", e.run("try:\n    net.get('https://example.com')\nexcept NetworkError:\n    print('caught')").output());
+        PythonEngine w = new PythonEngine(Limits.defaults()).withNet(NetPolicy.allow("example.com"));
+        for (String url : new String[]{"https://evil.test/", "http://example.com/", "https://example.com@evil.test/",
+                "https://localhost/"}) {
+            String kind = assertThrows(PyException.class, () -> w.run("net.get('" + url + "')")).kind();
+            assertTrue(kind.equals("NetworkError") || kind.equals("ValueError"), url + " -> " + kind);
+        }
+    }
+
+    @Test
+    void contractsAndBoundedVerification() {
+        String sum = "def isum(n):\n    requires n >= 0\n    ensures result == n * (n + 1) // 2\n    i = 0\n    t = 0\n"
+                + "    while i < n:\n        invariant t == i * (i + 1) // 2\n        decreases n - i\n        i += 1\n        t += i\n    return t\n";
+        assertEquals("55\n", out(sum + "print(isum(10))"));
+        assertEquals("PreconditionError", assertThrows(PyException.class, () -> engine.run(sum + "isum(-1)")).kind());
+        assertEquals("InvariantError", assertThrows(PyException.class, () -> engine.run(sum.replace("t += i", "t += 1") + "isum(3)")).kind());
+        assertEquals("VariantError", assertThrows(PyException.class, () -> engine.run(sum.replace("n - i", "5") + "isum(3)")).kind());
+        assertEquals("SyntaxError", assertThrows(PyException.class, () -> engine.run("requires 1 > 0")).kind());
+        assertEquals(Verifier.Status.HOLDS_WITHIN_BOUND, engine.verify(sum).get(0).status());
+        assertEquals(Verifier.Status.VIOLATED, engine.verify(sum.replace("// 2\n    i", "// 2 + 1\n    i")).get(0).status());
+        assertEquals(Verifier.Status.VIOLATED, engine.verify("def d(a, b):\n    ensures result * b <= a\n    return a // b").get(0).status());
+    }
+
+    @Test
+    void hostFailuresAndHostileInputDoNotLeakOrCrash() {
+        engine.register("boom", a -> { throw new IllegalStateException("secret /etc/passwd"); });
+        PythonEngine.Outcome o = engine.runSafe("boom()", null);
+        assertEquals("internal error", o.errorMessage().replaceFirst("^InternalError: ", ""));
+        assertEquals("SyntaxError", engine.runSafe("x=" + "(".repeat(5000), null).errorKind());
+        assertEquals("SyntaxError", assertThrows(PyException.class, () -> engine.verify("x=" + "(".repeat(50000))).kind());
     }
 
     @Test

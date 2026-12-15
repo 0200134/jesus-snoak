@@ -17,12 +17,61 @@ public final class PythonEngine {
 
     public PythonEngine() { this(Limits.defaults()); }
 
+    private NetPolicy net = NetPolicy.disabled();
+
     public PythonEngine(Limits limits) { this.limits = limits; }
+
+    /** Enables the script-visible {@code net} object under the given policy (off by default). */
+    public PythonEngine withNet(NetPolicy policy) {
+        this.net = policy == null ? NetPolicy.disabled() : policy;
+        return this;
+    }
 
     /** Exposes a host (Java) function to scripts, e.g. to call a Spring bean. */
     public PythonEngine register(String name, Function<Object[], Object> fn) {
         hostFunctions.put(name, fn);
         return this;
+    }
+
+    /** Bounded model check of all contract-bearing top-level functions; see {@link Verifier}. Nothing else is executed. */
+    public java.util.List<Verifier.Verification> verify(String source) { return verify(source, 5); }
+
+    public java.util.List<Verifier.Verification> verify(String source, int bound) {
+        long millis = limits.maxMillis() > 0 ? limits.maxMillis() : 5_000;
+        // Same isolation as run(): large-stack worker thread so hostile input cannot overflow the caller's stack.
+        AtomicReference<Object> outcome = new AtomicReference<>();
+        Thread t = new Thread(null, () -> {
+            try { outcome.set(Verifier.verify(source, bound, limits.withMaxMillis(millis))); }
+            catch (Throwable e) { outcome.set(e); }
+        }, "pyverify", STACK_BYTES);
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(millis * 10 + 2_000);
+        } catch (InterruptedException e) {
+            t.interrupt();
+            Thread.currentThread().interrupt();
+            throw new PyException("LimitError", "execution interrupted");
+        }
+        if (t.isAlive()) {
+            t.interrupt();
+            throw new PyException("LimitError", "verification time limit exceeded");
+        }
+        Object r = outcome.get();
+        if (r instanceof PyException pe) throw pe;
+        if (r instanceof Throwable th) throw PyException.internal(th);
+        @SuppressWarnings("unchecked") java.util.List<Verifier.Verification> l = (java.util.List<Verifier.Verification>) r;
+        return l;
+    }
+
+    /** Verifies first and refuses to run when a contract is violated or a function fails within the bound. */
+    public Result runVerified(String source, Map<String, ?> variables) {
+        for (Verifier.Verification v : verify(source)) {
+            if (v.status() == Verifier.Status.VIOLATED || v.status() == Verifier.Status.FAILS) {
+                throw new PyException("VerificationError", v.function() + ": " + v.detail());
+            }
+        }
+        return run(source, variables);
     }
 
     public Limits limits() { return limits; }
@@ -34,7 +83,26 @@ public final class PythonEngine {
 
     /** Runs a script; {@code variables} (str, long, double, boolean, List, Map) are visible as globals. */
     public Result run(String source, Map<String, ?> variables) {
+        return run(source, variables, new StringBuilder());
+    }
+
+    /** Outcome of {@link #runSafe}: never throws; partial output is kept when the script fails. */
+    public record Outcome(boolean ok, String output, Map<String, Object> globals, String errorKind, String errorMessage, int line) {}
+
+    /** Like {@link #run} but converts every failure (script, limit or unexpected) into an {@link Outcome}. */
+    public Outcome runSafe(String source, Map<String, ?> variables) {
         StringBuilder out = new StringBuilder();
+        try {
+            Result r = run(source, variables == null ? Map.of() : variables, out);
+            return new Outcome(true, r.output(), r.globals(), null, null, 0);
+        } catch (PyException e) {
+            return new Outcome(false, out.toString(), Map.of(), e.kind(), e.getMessage(), e.line());
+        } catch (RuntimeException | Error e) {
+            return new Outcome(false, out.toString(), Map.of(), "InternalError", "internal error", 0);
+        }
+    }
+
+    private Result run(String source, Map<String, ?> variables, StringBuilder out) {
         AtomicReference<Object> outcome = new AtomicReference<>();
         Thread t = new Thread(null, () -> {
             try {
@@ -42,9 +110,10 @@ public final class PythonEngine {
                 variables.forEach((k, v) -> host.put(k, normalize(v)));
                 hostFunctions.forEach((k, f) -> host.put(k, (Interpreter.Builtin) args -> f.apply(args.toArray())));
                 Interpreter in = new Interpreter(limits, out, host);
+                if (net.enabled()) in.globals().put("net", new Net.Namespace(net, in::remainingMillis));
                 in.run(new Parser(source).parseProgram());
                 Map<String, Object> g = new LinkedHashMap<>();
-                in.globals().forEach((k, v) -> { if (!(v instanceof Interpreter.Builtin) && !k.startsWith("_")) g.put(k, v); });
+                in.globals().forEach((k, v) -> { if (!(v instanceof Interpreter.Builtin) && !(v instanceof Interpreter.Native) && !k.startsWith("_")) g.put(k, v); });
                 outcome.set(g);
             } catch (Throwable e) {
                 outcome.set(e);
@@ -65,7 +134,7 @@ public final class PythonEngine {
         }
         Object r = outcome.get();
         if (r instanceof PyException pe) throw pe;
-        if (r instanceof Throwable th) throw new PyException("InternalError", String.valueOf(th));
+        if (r instanceof Throwable th) throw PyException.internal(th);
         @SuppressWarnings("unchecked") Map<String, Object> g = (Map<String, Object>) r;
         return new Result(out.toString(), g);
     }

@@ -11,6 +11,7 @@ final class Methods {
 
     @SuppressWarnings("unchecked")
     static Object invoke(Interpreter in, Object t, String name, List<Object> a) {
+        if (t instanceof Native n) return n.call(name, a);
         if (t instanceof String s) return str(in, s, name, a);
         if (t instanceof PyTuple tu) return tuple(in, tu, name, a);
         if (t instanceof List<?> l) return list(in, (List<Object>) l, name, a);

@@ -15,6 +15,12 @@ final class Interpreter {
     /** Host- or built-in function. */
     interface Builtin { Object call(List<Object> args); }
 
+    /** Host-provided object with script-callable methods (network blocks). */
+    interface Native {
+        String typeName();
+        Object call(String method, List<Object> args);
+    }
+
     static final class PyTuple extends ArrayList<Object> {
         PyTuple(List<Object> src) { super(src); }
     }
@@ -33,6 +39,8 @@ final class Interpreter {
             };
         }
     }
+
+    private final java.util.ArrayDeque<PyException> active = new java.util.ArrayDeque<>();
 
     static final class PyError {
         final String kind, message;
@@ -57,10 +65,17 @@ final class Interpreter {
         final List<Stmt> body;
         final Expr exprBody;
         final Scope closure;
+        final List<Contract> requires, ensures;
 
         PyFunction(String name, List<String> params, List<Object> defaults, List<Stmt> body, Expr exprBody, Scope closure) {
+            this(name, params, defaults, body, exprBody, closure, List.of(), List.of());
+        }
+
+        PyFunction(String name, List<String> params, List<Object> defaults, List<Stmt> body, Expr exprBody, Scope closure,
+                   List<Contract> requires, List<Contract> ensures) {
             this.name = name; this.params = params; this.defaults = defaults;
             this.body = body; this.exprBody = exprBody; this.closure = closure;
+            this.requires = requires; this.ensures = ensures;
         }
 
         @Override public Object call(List<Object> args) {
@@ -75,9 +90,16 @@ final class Interpreter {
             }
             if (++depth > limits.maxCallDepth()) { depth--; throw new PyException("RecursionError", "maximum recursion depth exceeded"); }
             try {
+                check(requires, s, "PreconditionError", "precondition failed", " in " + name + "()");
+                if (!ensures.isEmpty()) for (String p : params) s.vars.put("old_" + p, snapshot(s.vars.get(p)));
                 if (exprBody != null) return eval(exprBody, s);
                 Object r = execBlock(body, s);
-                return r instanceof Return2 rr ? rr.value : null;
+                Object result = r instanceof Return2 rr ? rr.value : null;
+                if (!ensures.isEmpty()) {
+                    s.vars.put("result", result);
+                    check(ensures, s, "PostconditionError", "postcondition failed", " in " + name + "()");
+                }
+                return result;
             } finally { depth--; }
         }
 
@@ -111,6 +133,10 @@ final class Interpreter {
             execBlock(program, globals);
         } catch (StackOverflowError e) {
             throw new PyException("RecursionError", "maximum recursion depth exceeded");
+        } catch (PyException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw PyException.internal(e);
         }
     }
 
@@ -147,26 +173,33 @@ final class Interpreter {
             }
             case If i -> { return execBlock(truthy(eval(i.cond(), s)) ? i.then() : i.orElse(), s); }
             case While w -> {
+                check(w.invariants(), s, "InvariantError", "loop invariant failed", " on entry");
+                Long prev = null;
                 while (truthy(eval(w.cond(), s))) {
                     tick();
+                    if (w.decreases() != null) prev = variant(w.decreases(), s, prev);
                     Object r = execBlock(w.body(), s);
-                    if (r == Flow.BREAK) break;
                     if (r instanceof Return2) return r;
+                    check(w.invariants(), s, "InvariantError", "loop invariant failed", " after iteration");
+                    if (r == Flow.BREAK) break;
                 }
             }
             case For f -> {
+                check(f.invariants(), s, "InvariantError", "loop invariant failed", " on entry");
                 for (Object item : iterate(eval(f.iter(), s))) {
                     tick();
                     assign(f.target(), item, s);
                     Object r = execBlock(f.body(), s);
-                    if (r == Flow.BREAK) break;
                     if (r instanceof Return2) return r;
+                    check(f.invariants(), s, "InvariantError", "loop invariant failed", " after iteration");
+                    if (r == Flow.BREAK) break;
                 }
             }
+            case ContractStmt c -> throw new PyException("InternalError", "unextracted contract clause");
             case Def d -> {
                 List<Object> defs = new ArrayList<>();
                 for (Expr e : d.defaults()) defs.add(e == null ? NO_DEFAULT : eval(e, s));
-                s.vars.put(d.name(), new PyFunction(d.name(), d.params(), defs, d.body(), null, s));
+                s.vars.put(d.name(), new PyFunction(d.name(), d.params(), defs, d.body(), null, s, d.requires(), d.ensures()));
             }
             case Return r -> { return new Return2(r.value() == null ? null : eval(r.value(), s)); }
             case Break b -> { return Flow.BREAK; }
@@ -174,12 +207,45 @@ final class Interpreter {
             case Pass p -> { }
             case Raise r -> throw raise(r, s);
             case Try t -> { return tryStmt(t, s); }
+            case Assert a -> {
+                if (!truthy(eval(a.cond(), s))) {
+                    throw new PyException("AssertionError", a.msg() == null ? "" : str(eval(a.msg(), s)), a.line());
+                }
+            }
         }
         return null;
     }
 
+    private void check(List<Contract> cs, Scope s, String kind, String what, String where) {
+        for (Contract c : cs) {
+            if (!truthy(eval(c.cond(), s))) throw new PyException(kind, what + ": " + c.text() + where, c.line());
+        }
+    }
+
+    // A loop variant must be a non-negative int that strictly decreases every iteration.
+    private Long variant(Contract c, Scope s, Long prev) {
+        Object v = eval(c.cond(), s);
+        if (!(v instanceof Long n) || n < 0) {
+            throw new PyException("VariantError", "loop variant must be a non-negative int: " + c.text(), c.line());
+        }
+        if (prev != null && n >= prev) {
+            throw new PyException("VariantError", "loop variant did not decrease: " + c.text() + " (" + prev + " -> " + n + ")", c.line());
+        }
+        return n;
+    }
+
+    private static Object snapshot(Object v) {
+        if (v instanceof PyTuple) return v;
+        if (v instanceof List<?> l) { List<Object> r = new ArrayList<>(); for (Object o : l) r.add(snapshot(o)); return r; }
+        if (v instanceof Map<?, ?> m) { Map<Object, Object> r = new LinkedHashMap<>(); m.forEach((k, x) -> r.put(k, snapshot(x))); return r; }
+        return v;
+    }
+
     private PyException raise(Raise r, Scope s) {
-        if (r.value() == null) return new PyException("RuntimeError", "no active exception to re-raise", r.line());
+        if (r.value() == null) {
+            if (active.isEmpty()) return new PyException("RuntimeError", "no active exception to re-raise", r.line());
+            return active.peek();
+        }
         Object v = eval(r.value(), s);
         if (v instanceof PyError pe) return new PyException(pe.kind, pe.message, r.line());
         throw new PyException("TypeError", "exceptions must derive from BaseException", r.line());
@@ -187,14 +253,29 @@ final class Interpreter {
 
     private Object tryStmt(Try t, Scope s) {
         try {
+            PyException caught = null;
+            Object result = null;
             try {
-                return execBlock(t.body(), s);
+                result = execBlock(t.body(), s);
             } catch (PyException | ArithmeticException | StackOverflowError ex) {
-                PyException pe = convert(ex);
-                if (t.handler() == null || !catchable(pe, t.excType())) throw pe;
-                if (t.excVar() != null) s.vars.put(t.excVar(), new PyError(pe.kind(), pe.getMessage().replaceFirst("^[A-Za-z]+: ", "")));
-                return execBlock(t.handler(), s);
+                caught = convert(ex);
+            } catch (RuntimeException ex) {
+                caught = PyException.internal(ex);
             }
+            if (caught == null) {
+                return result != null || t.orelse() == null ? result : execBlock(t.orelse(), s);
+            }
+            for (Handler h : t.handlers()) {
+                if (!catchable(caught, h.types())) continue;
+                if (h.var() != null) s.vars.put(h.var(), new PyError(caught.kind(), caught.getMessage().replaceFirst("^[A-Za-z]+: ", "").replaceFirst(" \\(line \\d+\\)$", "")));
+                active.push(caught);
+                try {
+                    return execBlock(h.body(), s);
+                } finally {
+                    active.pop();
+                }
+            }
+            throw caught;
         } finally {
             if (t.fin() != null) {
                 Object r = execBlock(t.fin(), s);
@@ -209,10 +290,54 @@ final class Interpreter {
         return new PyException("RecursionError", "maximum recursion depth exceeded");
     }
 
+    // Exception class hierarchy: kind -> parent kind.
+    static final Map<String, String> PARENTS = Map.ofEntries(
+            Map.entry("ZeroDivisionError", "ArithmeticError"), Map.entry("OverflowError", "ArithmeticError"),
+            Map.entry("KeyError", "LookupError"), Map.entry("IndexError", "LookupError"),
+            Map.entry("ArithmeticError", "Exception"), Map.entry("LookupError", "Exception"),
+            Map.entry("ValueError", "Exception"), Map.entry("TypeError", "Exception"),
+            Map.entry("RuntimeError", "Exception"), Map.entry("RecursionError", "RuntimeError"),
+            Map.entry("PermissionError", "Exception"), Map.entry("AssertionError", "Exception"),
+            Map.entry("NameError", "Exception"), Map.entry("AttributeError", "Exception"),
+            Map.entry("IOError", "Exception"), Map.entry("NetworkError", "Exception"), Map.entry("TimeoutError", "NetworkError"),
+            Map.entry("ContractError", "AssertionError"), Map.entry("PreconditionError", "ContractError"),
+            Map.entry("PostconditionError", "ContractError"), Map.entry("InvariantError", "ContractError"),
+            Map.entry("VariantError", "ContractError"), Map.entry("InternalError", "Exception"));
+
     // Sandbox limit errors must never be swallowed by guest code.
-    private static boolean catchable(PyException pe, String type) {
-        if (pe.kind().equals("LimitError")) return false;
-        return type == null || type.equals("Exception") || type.equals("BaseException") || type.equals(pe.kind());
+    private static boolean catchable(PyException pe, List<String> types) {
+        String k = pe.kind();
+        if (k.equals("LimitError")) return false;
+        if (types.isEmpty()) return true;
+        for (String want : types) {
+            if (want.equals("BaseException")) return true;
+            for (String c = k; c != null; c = PARENTS.get(c)) if (c.equals(want)) return true;
+        }
+        return false;
+    }
+
+    /** Comprehensions run in their own scope so loop variables do not leak, as in Python 3. */
+    private Object comprehension(Comp c, Scope outer) {
+        Scope inner = new Scope(outer);
+        List<Object> list = new ArrayList<>();
+        Map<Object, Object> map = new LinkedHashMap<>();
+        compLoop(c, 0, inner, list, map);
+        return c.kind().equals("dict") ? map : list;
+    }
+
+    private void compLoop(Comp c, int i, Scope s, List<Object> list, Map<Object, Object> map) {
+        if (i == c.clauses().size()) {
+            if (c.kind().equals("dict")) map.put(hashable(eval(c.key(), s)), eval(c.elem(), s));
+            else list.add(eval(c.elem(), s));
+            if (list.size() + map.size() > limits.maxCollectionSize()) throw new PyException("LimitError", "collection too large", c.line());
+            return;
+        }
+        Ast.CompClause cl = c.clauses().get(i);
+        for (Object item : iterate(eval(cl.iter(), s))) {
+            tick();
+            assign(cl.target(), item, s);
+            if (cl.cond() == null || truthy(eval(cl.cond(), s))) compLoop(c, i + 1, s, list, map);
+        }
     }
 
     private void assign(Expr target, Object v, Scope s) {
@@ -276,6 +401,7 @@ final class Interpreter {
                 yield m;
             }
             case IfExp i -> truthy(eval(i.cond(), s)) ? eval(i.a(), s) : eval(i.b(), s);
+            case Comp c -> comprehension(c, s);
             case Lambda l -> new PyFunction("<lambda>", l.params(), new ArrayList<>(java.util.Collections.nCopies(l.params().size(), NO_DEFAULT)), null, l.body(), s);
             case FString f -> {
                 StringBuilder sb = new StringBuilder();
@@ -510,6 +636,7 @@ final class Interpreter {
         if (v instanceof Map) return "dict";
         if (v instanceof PyRange) return "range";
         if (v instanceof PyError) return "exception";
+        if (v instanceof Native n) return n.typeName();
         return "function";
     }
 
@@ -563,4 +690,6 @@ final class Interpreter {
     }
 
     Limits limits() { return limits; }
+
+    long remainingMillis() { return deadline == Long.MAX_VALUE ? Long.MAX_VALUE : (deadline - System.nanoTime()) / 1_000_000L; }
 }
