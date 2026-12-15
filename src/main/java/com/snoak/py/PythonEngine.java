@@ -33,6 +33,47 @@ public final class PythonEngine {
         return this;
     }
 
+    /** Bounded model check of all contract-bearing top-level functions; see {@link Verifier}. Nothing else is executed. */
+    public java.util.List<Verifier.Verification> verify(String source) { return verify(source, 5); }
+
+    public java.util.List<Verifier.Verification> verify(String source, int bound) {
+        long millis = limits.maxMillis() > 0 ? limits.maxMillis() : 5_000;
+        // Same isolation as run(): large-stack worker thread so hostile input cannot overflow the caller's stack.
+        AtomicReference<Object> outcome = new AtomicReference<>();
+        Thread t = new Thread(null, () -> {
+            try { outcome.set(Verifier.verify(source, bound, limits.withMaxMillis(millis))); }
+            catch (Throwable e) { outcome.set(e); }
+        }, "pyverify", STACK_BYTES);
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(millis * 10 + 2_000);
+        } catch (InterruptedException e) {
+            t.interrupt();
+            Thread.currentThread().interrupt();
+            throw new PyException("LimitError", "execution interrupted");
+        }
+        if (t.isAlive()) {
+            t.interrupt();
+            throw new PyException("LimitError", "verification time limit exceeded");
+        }
+        Object r = outcome.get();
+        if (r instanceof PyException pe) throw pe;
+        if (r instanceof Throwable th) throw PyException.internal(th);
+        @SuppressWarnings("unchecked") java.util.List<Verifier.Verification> l = (java.util.List<Verifier.Verification>) r;
+        return l;
+    }
+
+    /** Verifies first and refuses to run when a contract is violated or a function fails within the bound. */
+    public Result runVerified(String source, Map<String, ?> variables) {
+        for (Verifier.Verification v : verify(source)) {
+            if (v.status() == Verifier.Status.VIOLATED || v.status() == Verifier.Status.FAILS) {
+                throw new PyException("VerificationError", v.function() + ": " + v.detail());
+            }
+        }
+        return run(source, variables);
+    }
+
     public Limits limits() { return limits; }
 
     /** Result of a script run: captured output plus final global variables. */
@@ -57,7 +98,7 @@ public final class PythonEngine {
         } catch (PyException e) {
             return new Outcome(false, out.toString(), Map.of(), e.kind(), e.getMessage(), e.line());
         } catch (RuntimeException | Error e) {
-            return new Outcome(false, out.toString(), Map.of(), "InternalError", String.valueOf(e), 0);
+            return new Outcome(false, out.toString(), Map.of(), "InternalError", "internal error", 0);
         }
     }
 
@@ -93,7 +134,7 @@ public final class PythonEngine {
         }
         Object r = outcome.get();
         if (r instanceof PyException pe) throw pe;
-        if (r instanceof Throwable th) throw new PyException("InternalError", String.valueOf(th));
+        if (r instanceof Throwable th) throw PyException.internal(th);
         @SuppressWarnings("unchecked") Map<String, Object> g = (Map<String, Object>) r;
         return new Result(out.toString(), g);
     }

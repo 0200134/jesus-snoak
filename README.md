@@ -16,6 +16,12 @@ chainable blocks: `net.get(url).header(k, v).send().pipe(ch)`, `net.post(url, ob
 `net.channel([name])` with `send/recv/drain/size/close/pipe`. HTTP reaches only `allowed-hosts` (https unless
 `allow-http`), never follows redirects, rejects private/loopback addresses unless `allow-private-addresses`, and is
 capped by `max-requests`, `max-response-bytes` and `timeout-millis`. Failures raise catchable `NetworkError`/`TimeoutError`.
+Contracts: `requires`/`ensures` (with `result` and `old_<param>`) at the top of a `def`, `invariant`/`decreases` in a loop;
+violations raise `PreconditionError`/`PostconditionError`/`InvariantError`/`VariantError` (all `ContractError`).
+`engine.verify(src)` is a *bounded* model checker, not a proof: it runs each contract-bearing top-level function on
+every int input in `[-bound, bound]` and reports `HOLDS_WITHIN_BOUND`/`VIOLATED`/`FAILS`/`UNKNOWN` with a counterexample.
+`runVerified` refuses to run on `VIOLATED`/`FAILS`. Clauses read `requires x > 0` (an expression starting with `(` or `-` is not recognised).
+Hardening: host exception text never reaches scripts or HTTP responses, and expression nesting is capped.
 No `import`, file, network or reflection access.
 `Limits` caps steps, call depth, wall time, output and collection size; `LimitError` cannot be caught by scripts.
 

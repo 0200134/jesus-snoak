@@ -54,6 +54,17 @@ final class Parser {
     }
 
     private List<Stmt> block() {
+        Ctx saved = cur;
+        cur = next;
+        next = Ctx.NONE;
+        try {
+            return blockBody();
+        } finally {
+            cur = saved;
+        }
+    }
+
+    private List<Stmt> blockBody() {
         expect(":");
         List<Stmt> body = new ArrayList<>();
         if (peek().type() == T.NEWLINE) {
@@ -71,19 +82,79 @@ final class Parser {
         return body;
     }
 
+    private enum Ctx { NONE, DEF, LOOP }
+    private Ctx cur = Ctx.NONE, next = Ctx.NONE;
+    private static final Set<String> CONTRACT_WORDS = Set.of("requires", "ensures", "invariant", "decreases");
+
+    // Contract clauses read like `requires x >= 0`; the following token can never continue a normal expression statement.
+    private boolean contractAhead() {
+        Token t = peek();
+        if (t.type() != T.NAME || !CONTRACT_WORDS.contains(t.text()) || p + 1 >= toks.size()) return false;
+        Token n = toks.get(p + 1);
+        return n.type() == T.NAME || n.type() == T.NUM || n.type() == T.STR || n.type() == T.FSTR
+                || (n.type() == T.KW && Set.of("not", "True", "False", "None", "lambda").contains(n.text()));
+    }
+
+    private Stmt contractStmt() {
+        Token kw = next();
+        boolean fn = kw.text().equals("requires") || kw.text().equals("ensures");
+        if (cur != (fn ? Ctx.DEF : Ctx.LOOP)) {
+            throw new PyException("SyntaxError", "'" + kw.text() + "' is only allowed directly in a "
+                    + (fn ? "function" : "loop") + " body", kw.line());
+        }
+        int from = p;
+        Expr e = expr();
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < p; i++) {
+            Token k = toks.get(i);
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(switch (k.type()) {
+                case NUM -> k.text().substring(1);
+                case STR -> "'" + k.text() + "'";
+                default -> k.text();
+            });
+        }
+        endSimple();
+        return new ContractStmt(kw.text(), new Contract(e, sb.toString(), kw.line()));
+    }
+
+    private List<Stmt> loopBlock() { next = Ctx.LOOP; return block(); }
+
+    /** Moves contract statements of the two given kinds out of a body. */
+    private static List<Stmt> splitContracts(List<Stmt> raw, List<Contract> first, List<Contract> second, String k1, String k2) {
+        List<Stmt> body = new ArrayList<>();
+        for (Stmt st : raw) {
+            if (st instanceof ContractStmt cs) (cs.kind().equals(k1) ? first : second).add(cs.contract());
+            else body.add(st);
+        }
+        return body;
+    }
+
     private void statement(List<Stmt> out) {
         Token t = peek();
         int line = t.line();
+        if (contractAhead()) { out.add(contractStmt()); return; }
         if (t.type() == T.KW) {
             switch (t.text()) {
                 case "if" -> { p++; out.add(ifRest()); return; }
-                case "while" -> { p++; Expr c = expr(); out.add(new While(c, block())); return; }
+                case "while" -> {
+                    p++;
+                    Expr c = expr();
+                    List<Contract> inv = new ArrayList<>(), dec = new ArrayList<>();
+                    List<Stmt> body = splitContracts(loopBlock(), inv, dec, "invariant", "decreases");
+                    if (dec.size() > 1) throw err("at most one 'decreases' clause per loop");
+                    out.add(new While(c, body, inv, dec.isEmpty() ? null : dec.get(0)));
+                    return;
+                }
                 case "for" -> {
                     p++;
                     Expr target = targetList();
                     expect("in");
                     Expr iter = exprList();
-                    out.add(new For(target, iter, block(), line));
+                    List<Contract> inv = new ArrayList<>(), none = new ArrayList<>();
+                    List<Stmt> body = splitContracts(loopBlock(), inv, none, "invariant", "decreases");
+                    if (!none.isEmpty()) throw err("'decreases' is only allowed on while loops (for loops always terminate)");
+                    out.add(new For(target, iter, body, line, inv));
                     return;
                 }
                 case "def" -> { p++; out.add(def()); return; }
@@ -112,6 +183,7 @@ final class Parser {
     }
 
     private Stmt def() {
+        int line = peek().line();
         String name = ident();
         Set<String> declared = new HashSet<>();
         if (accept("<")) {
@@ -154,7 +226,10 @@ final class Parser {
                 }
             }
         }
-        return new Def(name, params, defaults, block());
+        next = Ctx.DEF;
+        List<Contract> req = new ArrayList<>(), ens = new ArrayList<>();
+        List<Stmt> body = splitContracts(block(), req, ens, "requires", "ensures");
+        return new Def(name, params, defaults, body, req, ens, line);
     }
 
     private static boolean builtinLifetime(String lt) { return lt.equals("static") || lt.equals("_"); }
@@ -282,7 +357,18 @@ final class Parser {
         return new Tuple(items);
     }
 
+    private int nesting;
+
     Expr expr() {
+        if (++nesting > 100) throw err("expression nested too deeply");
+        try {
+            return exprInner();
+        } finally {
+            nesting--;
+        }
+    }
+
+    private Expr exprInner() {
         if (at("lambda")) {
             p++;
             List<String> params = new ArrayList<>();
@@ -347,7 +433,10 @@ final class Parser {
     }
 
     private Expr unary() {
-        if (at("-") || at("+")) { Token o = next(); return new Un(o.text(), unary(), o.line()); }
+        if (at("-") || at("+")) {
+            if (++nesting > 100) throw err("expression nested too deeply");
+            try { Token o = next(); return new Un(o.text(), unary(), o.line()); } finally { nesting--; }
+        }
         return power();
     }
 

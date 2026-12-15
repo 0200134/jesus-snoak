@@ -81,7 +81,7 @@ public final class ResilientPythonExecutor {
         } catch (PyException e) {
             return new PythonEngine.Outcome(false, "", Map.of(), e.kind(), e.getMessage(), e.line());
         } catch (RuntimeException e) {
-            return new PythonEngine.Outcome(false, "", Map.of(), "InternalError", String.valueOf(e), 0);
+            return new PythonEngine.Outcome(false, "", Map.of(), "InternalError", "internal error", 0);
         }
     }
 

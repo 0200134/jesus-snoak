@@ -73,6 +73,29 @@ except AssertionError as e:
     }
 
     @Test
+    void contractsAndBoundedVerification() {
+        String sum = "def isum(n):\n    requires n >= 0\n    ensures result == n * (n + 1) // 2\n    i = 0\n    t = 0\n"
+                + "    while i < n:\n        invariant t == i * (i + 1) // 2\n        decreases n - i\n        i += 1\n        t += i\n    return t\n";
+        assertEquals("55\n", out(sum + "print(isum(10))"));
+        assertEquals("PreconditionError", assertThrows(PyException.class, () -> engine.run(sum + "isum(-1)")).kind());
+        assertEquals("InvariantError", assertThrows(PyException.class, () -> engine.run(sum.replace("t += i", "t += 1") + "isum(3)")).kind());
+        assertEquals("VariantError", assertThrows(PyException.class, () -> engine.run(sum.replace("n - i", "5") + "isum(3)")).kind());
+        assertEquals("SyntaxError", assertThrows(PyException.class, () -> engine.run("requires 1 > 0")).kind());
+        assertEquals(Verifier.Status.HOLDS_WITHIN_BOUND, engine.verify(sum).get(0).status());
+        assertEquals(Verifier.Status.VIOLATED, engine.verify(sum.replace("// 2\n    i", "// 2 + 1\n    i")).get(0).status());
+        assertEquals(Verifier.Status.VIOLATED, engine.verify("def d(a, b):\n    ensures result * b <= a\n    return a // b").get(0).status());
+    }
+
+    @Test
+    void hostFailuresAndHostileInputDoNotLeakOrCrash() {
+        engine.register("boom", a -> { throw new IllegalStateException("secret /etc/passwd"); });
+        PythonEngine.Outcome o = engine.runSafe("boom()", null);
+        assertEquals("internal error", o.errorMessage().replaceFirst("^InternalError: ", ""));
+        assertEquals("SyntaxError", engine.runSafe("x=" + "(".repeat(5000), null).errorKind());
+        assertEquals("SyntaxError", assertThrows(PyException.class, () -> engine.verify("x=" + "(".repeat(50000))).kind());
+    }
+
+    @Test
     void functionsLoopsAndFStrings() {
         assertEquals("55\nfib=[0, 1, 1, 2, 3, 5]\n", out("""
                 def fib(n):

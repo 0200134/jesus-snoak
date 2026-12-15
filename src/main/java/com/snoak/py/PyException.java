@@ -13,6 +13,13 @@ public class PyException extends RuntimeException {
 
     public PyException(String kind, String message) { this(kind, message, 0); }
 
+    /** Unexpected host-side failure: the cause is kept for logging but its text never reaches script output or HTTP responses. */
+    public static PyException internal(Throwable cause) {
+        PyException e = new PyException("InternalError", "internal error");
+        e.initCause(cause);
+        return e;
+    }
+
     public String kind() { return kind; }
 
     public int line() { return line; }

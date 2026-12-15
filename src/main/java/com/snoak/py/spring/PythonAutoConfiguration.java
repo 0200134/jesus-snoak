@@ -59,7 +59,9 @@ public class PythonAutoConfiguration {
             try {
                 return m.invoke(ctx.getBean(beanName), coerce(m, args));
             } catch (InvocationTargetException e) {
-                throw new PyException("HostError", name + "() failed: " + e.getTargetException().getMessage());
+                PyException pe = new PyException("HostError", name + "() failed");
+                pe.initCause(e.getTargetException());
+                throw pe;
             } catch (IllegalArgumentException | IllegalAccessException e) {
                 throw new PyException("TypeError", name + "(): " + e.getMessage());
             }

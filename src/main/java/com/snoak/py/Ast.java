@@ -26,15 +26,20 @@ final class Ast {
     record FString(List<Object> parts) implements Expr {} // String literals and Expr
 
     sealed interface Stmt permits ExprStmt, Assign, AugAssign, If, While, For, Def, Return, Break, Continue, Pass,
-            Try, Raise, Assert {}
+            Try, Raise, Assert, ContractStmt {}
 
     record ExprStmt(Expr e) implements Stmt {}
     record Assign(Expr target, Expr value, int line) implements Stmt {}
     record AugAssign(Expr target, String op, Expr value, int line) implements Stmt {}
     record If(Expr cond, List<Stmt> then, List<Stmt> orElse) implements Stmt {}
-    record While(Expr cond, List<Stmt> body) implements Stmt {}
-    record For(Expr target, Expr iter, List<Stmt> body, int line) implements Stmt {}
-    record Def(String name, List<String> params, List<Expr> defaults, List<Stmt> body) implements Stmt {}
+    /** A checked condition; {@code text} is its source rendering for error messages. */
+    record Contract(Expr cond, String text, int line) {}
+    /** Parse-time carrier for requires/ensures/invariant/decreases; extracted into Def/While/For before execution. */
+    record ContractStmt(String kind, Contract contract) implements Stmt {}
+    record While(Expr cond, List<Stmt> body, List<Contract> invariants, Contract decreases) implements Stmt {}
+    record For(Expr target, Expr iter, List<Stmt> body, int line, List<Contract> invariants) implements Stmt {}
+    record Def(String name, List<String> params, List<Expr> defaults, List<Stmt> body, List<Contract> requires,
+               List<Contract> ensures, int line) implements Stmt {}
     record Return(Expr value) implements Stmt {}
     record Break() implements Stmt {}
     record Continue() implements Stmt {}
