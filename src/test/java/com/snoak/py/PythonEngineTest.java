@@ -12,6 +12,11 @@ class PythonEngineTest {
     private String out(String src) { return engine.run(src).output(); }
 
     @Test
+    void floatsUseFixedPointDecimalArithmetic() {
+        assertEquals("0.3 True 0.33\n", out("print(0.1 + 0.2, 0.1 + 0.2 == 0.3, 1.1 * 0.3)"));
+    }
+
+    @Test
     void functionsLoopsAndFStrings() {
         assertEquals("55\nfib=[0, 1, 1, 2, 3, 5]\n", out("""
                 def fib(n):
