@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="Snoak" width="240"></p>
+
 # snoak
 Sandboxed Python-syntax interpreter written in Java 21, with Spring Boot 3 auto-configuration.
 
