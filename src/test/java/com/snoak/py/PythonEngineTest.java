@@ -23,6 +23,26 @@ class PythonEngineTest {
     }
 
     @Test
+    void mathEdgeCasesStayBoundedAndExact() {
+        assertEquals("3.0 10 0\n", out("print(log2(8), comb(62, 31) // comb(62, 31) * 10, lcm(0, 5))"));
+        assertEquals("1\n", out("print(gcd(-9223372036854775807 - 1, 3))"));
+        assertThrows(PyException.class, () -> engine.run("comb(4000000000000000000, 2000000000000000000)"));
+        assertThrows(PyException.class, () -> engine.run("gcd(-9223372036854775807 - 1, 0)"));
+        assertThrows(PyException.class, () -> engine.run("floor(inf)"));
+        assertThrows(PyException.class, () -> engine.run("sqrt('x')"));
+    }
+
+    @Test
+    void malformedMacrosAreSyntaxErrorsNotInternalErrors() {
+        for (String src : new String[] {"macro f(", "macro f($x", "macro f($x) =>", "macro f($x) =>\nf!(",
+                "macro f($x) => $x\nf!(", "macro f($x) => $x\nf!()", "macro f($x) => $x\nf!(,)", "macro f($ ) => 1", "macro f($x, $x) => 1",
+                "macro f() => 1\nmacro f() => 2", "$", "x = 1 !", "f!(1)"}) {
+            var o = engine.runSafe(src, Map.of());
+            assertEquals("SyntaxError", o.errorKind(), src);
+        }
+    }
+
+    @Test
     void macrosExpandAtParseTimeWithoutPrecedenceLeaks() {
         assertEquals("9 14 13\n", out("""
 macro square($x) => $x * $x

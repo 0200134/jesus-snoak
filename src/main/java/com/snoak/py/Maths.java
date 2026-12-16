@@ -27,7 +27,8 @@ final class Maths {
         unary(g, "asin", Math::asin, x -> x >= -1 && x <= 1);
         unary(g, "acos", Math::acos, x -> x >= -1 && x <= 1);
         unary(g, "atan", Math::atan, x -> true);
-        unary(g, "log2", x -> Math.log(x) / Math.log(2), x -> x > 0);
+        unary(g, "log2", x -> Double.isInfinite(x) ? x : Math.getExponent(x) >= Double.MIN_EXPONENT && x == Math.scalb(1.0, Math.getExponent(x))
+                ? Math.getExponent(x) : Math.log(x) / Math.log(2), x -> x > 0);
         unary(g, "log10", Math::log10, x -> x > 0);
         unary(g, "degrees", Math::toDegrees, x -> true);
         unary(g, "radians", Math::toRadians, x -> true);
@@ -54,11 +55,14 @@ final class Maths {
             return a.stream().allMatch(v -> v instanceof Long) ? (Object) (long) Math.max(lo, Math.min(hi, x)) : (Object) Math.max(lo, Math.min(hi, x));
         });
 
-        g.put("gcd", (Builtin) a -> gcd(Builtins.toLong(arg(a, 0, "gcd")), Builtins.toLong(arg(a, 1, "gcd"))));
+        g.put("gcd", (Builtin) a -> {
+            try { return BigInteger.valueOf(Builtins.toLong(arg(a, 0, "gcd"))).gcd(BigInteger.valueOf(Builtins.toLong(arg(a, 1, "gcd")))).longValueExact(); }
+            catch (ArithmeticException e) { throw new PyException("OverflowError", "integer overflow"); }
+        });
         g.put("lcm", (Builtin) a -> {
             long x = Builtins.toLong(arg(a, 0, "lcm")), y = Builtins.toLong(arg(a, 1, "lcm"));
             if (x == 0 || y == 0) return 0L;
-            try { return Math.abs(Math.multiplyExact(x / gcd(x, y), y)); }
+            try { return BigInteger.valueOf(x).multiply(BigInteger.valueOf(y)).abs().divide(BigInteger.valueOf(x).gcd(BigInteger.valueOf(y))).longValueExact(); }
             catch (ArithmeticException e) { throw new PyException("OverflowError", "integer overflow"); }
         });
         g.put("isqrt", (Builtin) a -> {
@@ -80,9 +84,11 @@ final class Maths {
             if (k > n) return 0L;
             k = Math.min(k, n - k);
             BigInteger r = BigInteger.ONE;
-            for (long i = 1; i <= k; i++) r = r.multiply(BigInteger.valueOf(n - k + i)).divide(BigInteger.valueOf(i));
-            try { return r.longValueExact(); }
-            catch (ArithmeticException e) { throw new PyException("OverflowError", "comb() result exceeds 64 bits"); }
+            for (long i = 1; i <= k; i++) {
+                r = r.multiply(BigInteger.valueOf(n - k + i)).divide(BigInteger.valueOf(i));
+                if (r.bitLength() > 63) throw new PyException("OverflowError", "comb() result exceeds 64 bits");
+            }
+            return r.longValueExact();
         });
         g.put("powmod", (Builtin) a -> {
             long b = Builtins.toLong(arg(a, 0, "powmod")), x = Builtins.toLong(arg(a, 1, "powmod"));
@@ -118,12 +124,5 @@ final class Maths {
     private static long toInt(double d) {
         if (Double.isNaN(d) || Double.isInfinite(d) || Math.abs(d) >= 9.0e18) throw new PyException("OverflowError", "cannot convert to integer");
         return (long) d;
-    }
-
-    private static long gcd(long x, long y) {
-        x = Math.abs(x);
-        y = Math.abs(y);
-        while (y != 0) { long t = x % y; x = y; y = t; }
-        return x;
     }
 }

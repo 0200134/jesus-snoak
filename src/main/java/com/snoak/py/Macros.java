@@ -33,6 +33,8 @@ final class Macros {
 
     private static PyException err(String msg, int line) { return new PyException("SyntaxError", msg, line); }
 
+    private static Token tok(List<Token> toks, int i) { return i < toks.size() ? toks.get(i) : toks.get(toks.size() - 1); }
+
     private static boolean op(Token t, String s) { return t.type() == T.OP && t.text().equals(s); }
 
     private List<Token> collect(List<Token> toks) {
@@ -54,36 +56,37 @@ final class Macros {
 
     /** Parses one definition starting at {@code i}; returns the index after its terminating NEWLINE. */
     private int define(List<Token> toks, int i) {
-        int line = toks.get(i).line();
-        String name = toks.get(i + 1).text();
+        int line = tok(toks, i).line();
+        String name = tok(toks, i + 1).text();
         i += 3;
         List<String> params = new ArrayList<>();
-        while (!op(toks.get(i), ")")) {
+        while (!op(tok(toks, i), ")")) {
+            if (tok(toks, i).type() == T.EOF || tok(toks, i).type() == T.NEWLINE) throw err("unterminated macro parameter list", line);
             if (!params.isEmpty()) {
-                if (!op(toks.get(i), ",")) throw err("expected ',' in macro parameters", line);
+                if (!op(tok(toks, i), ",")) throw err("expected ',' in macro parameters", line);
                 i++;
             }
-            if (!op(toks.get(i), "$") || toks.get(i + 1).type() != T.NAME) throw err("macro parameters look like $x", line);
-            String param = toks.get(i + 1).text();
+            if (!op(tok(toks, i), "$") || tok(toks, i + 1).type() != T.NAME) throw err("macro parameters look like $x", line);
+            String param = tok(toks, i + 1).text();
             if (params.contains(param)) throw err("duplicate macro parameter $" + param, line);
             params.add(param);
             i += 2;
         }
         i++;
-        if (!op(toks.get(i), "=>")) throw err("expected '=>' in macro definition", line);
+        if (!op(tok(toks, i), "=>")) throw err("expected '=>' in macro definition", line);
         i++;
         List<Token> template = new ArrayList<>();
-        while (toks.get(i).type() != T.NEWLINE && toks.get(i).type() != T.EOF) {
-            Token t = toks.get(i++);
+        while (tok(toks, i).type() != T.NEWLINE && tok(toks, i).type() != T.EOF) {
+            Token t = tok(toks, i++);
             if (op(t, "$")) {
-                Token n = toks.get(i);
+                Token n = tok(toks, i);
                 if (n.type() != T.NAME || !params.contains(n.text())) throw err("unknown macro variable in '" + name + "'", line);
             }
             template.add(t);
         }
         if (template.isEmpty()) throw err("macro '" + name + "' has an empty body", line);
         if (macros.putIfAbsent(name, new Macro(params, template)) != null) throw err("macro '" + name + "' is already defined", line);
-        return toks.get(i).type() == T.NEWLINE ? i + 1 : i;
+        return tok(toks, i).type() == T.NEWLINE ? i + 1 : i;
     }
 
     private List<Token> expandAll(List<Token> toks, int depth) {
