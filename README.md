@@ -3,6 +3,29 @@
 # snoak
 Sandboxed Python-syntax interpreter written in Java 21, with Spring Boot 3 auto-configuration.
 
+## Quickstart (5 minutes)
+Requires JDK 21+ and Maven.
+```
+git clone https://github.com/0200134/snoak.git
+cd snoak
+mvn -q compile
+echo 'print(sum(range(10)))' | java -cp target/classes com.snoak.py.Main
+# or: java -cp target/classes com.snoak.py.Main path/to/script.snk
+```
+Run the test suite with `mvn test` (or `mvn -f build/pom.xml test` to include the [Scala](#scala)
+and [CLI](#cli-jar) modules), and the [benchmarks](#benchmarking) with
+`java -cp target/classes com.snoak.py.Benchmark`.
+
+## CLI jar
+For a single file to hand to someone else (no Maven, no classpath setup):
+```
+mvn -q -f build/pom.xml -pl ../cli -am -DskipTests package
+java -jar cli/target/snoak-cli.jar path/to/script.snk   # or pipe a script on stdin
+```
+`cli/` is a separate reactor module (like [`scala/`](#scala)) that bundles `com.snoak.py.Main` and
+its dependencies into one runnable jar via `maven-shade-plugin`; the plain `snoak-py` library jar
+used for embedding is never shaded, so consumers' classpaths are unaffected.
+
 ## Embedding
 ```java
 var engine = new PythonEngine(Limits.defaults().withMaxMillis(2000));
@@ -53,6 +76,28 @@ Add the jar; a `PythonEngine` bean is auto-configured from `snoak.python.*` (`ma
 Build/test: `mvn test`. Results do not depend on the OS, default locale or charset: line endings are normalised, string case
 mapping/number formatting use `Locale.ROOT`, and math uses `StrictMath` (bit-identical across platforms).
 
+## IDS / IPS / vaccine
+The REST endpoint is guarded by `SecurityGuard` (`snoak.python.security.*`, on by default):
+- **IPS**: per-client rate limit (`max-requests-per-minute`, 429 + `Retry-After`) and an automatic ban (403) after
+  `max-strikes` failed auth attempts or vaccine hits within `strike-window-seconds`, for `ban-seconds`. Clients are
+  identified by socket address only (forwarded headers are never trusted, so run behind a proxy that sets the real peer
+  address); state is bounded (`max-tracked-clients`) and fails closed.
+- **Vaccine**: submitted source is scanned for known-bad signatures (`__import__`, `eval(`/`exec(`, `open(`,
+  `import os`, `os.system`, path traversal, control characters; plus literal `extra-signatures`) and rejected with 400.
+  It is a coarse tripwire, not a substitute for the sandbox. Disable with `vaccine=false`.
+- **IDS**: every refusal, strike and ban is logged (never the script source) and kept in a bounded ring buffer
+  exposed by `SecurityGuard.recentEvents()`.
+This is in-process and per-instance; it does not replace a network firewall or WAF.
+Also: request bodies over `snoak.python.web.max-body-bytes` (default 1 MiB, enforced for chunked bodies too) are rejected with
+413 before parsing, responses carry `Content-Security-Policy: default-src 'none'`, `X-Frame-Options: DENY` and
+`Referrer-Policy: no-referrer`, the API-key comparison hashes both sides first (no length leak), and a startup warning is
+logged when the endpoint is enabled without an `api-key`.
+
+## Scala
+`scala/` is a separate Scala 3 module with a never-throwing wrapper: `Snoak().run(src, Map("xs" -> List(1, 2)))` returns
+`Either[ScriptError, ScriptResult]` (globals converted to Scala `Vector`/`Map`; `Option`/`Int` accepted as variables), plus `runVerified`.
+Build and test both modules together without installing anything: `mvn -f build/pom.xml test`.
+
 ## Resilience
 `ResilientPythonExecutor` (auto-configured bean, used by the REST endpoint) adds a Resilience4j bulkhead,
 circuit breaker and optional retry around the engine; per-run timeouts come from `snoak.python.max-millis`.
@@ -60,3 +105,36 @@ Only infrastructure failures (`HostError`/`InternalError`/`IOError`) trip the br
 Retries default to 0 since they re-run host-function side effects. Settings: `snoak.python.resilience.*`
 (`max-concurrent`, `max-wait-millis`, `retry-attempts`, `failure-rate-threshold`, `sliding-window`, `open-seconds`).
 The endpoint returns 503 + `Retry-After` when saturated or the circuit is open.
+
+## Benchmarking
+
+```
+mvn -q compile && java -cp target/classes com.snoak.py.Benchmark 200
+```
+
+Runs five workloads (loop, fib, collections, strings, math) and prints runs/s, wall ms/run,
+process CPU ms/run (an energy proxy), GC time and heap use, plus JVM/OS/CPU info so results from
+different machines (e.g. Xeon vs. GCP) can be compared. CPU time is not energy: measure real
+energy with an external meter (RAPL or a power meter) over the same workload.
+
+## Safety hardening
+
+`net` re-checks that the target host resolves to a public address immediately before connecting,
+not only when the request is built. This narrows the window for DNS-rebinding attacks, where a
+hostname that passes the initial check resolves to a private/loopback address by the time the
+request is actually sent.
+
+## CI and CodeQL
+
+`.github/workflows/ci.yml` runs on every pull request only (not on a schedule, not on
+`pull_request_target`). `codeql.yml` runs on every pull request and also weekly on a fixed schedule
+(`cron: '0 3 * * 1'`), so dependency/compiler changes get re-scanned even without a new PR; neither
+workflow ever runs with write access or secrets against untrusted fork code, since the `GITHUB_TOKEN`
+for a `pull_request` run from a fork is always read-only with no repository secrets, and a scheduled
+run always uses the default branch, never a fork's code. Both workflows declare the minimum
+permissions they need (`contents: read`, plus `security-events: write` for CodeQL to upload results)
+rather than inheriting the repository default. CodeQL runs `security-extended` queries over the
+Java/Kotlin build; results appear under the repository's Security tab. A workflow run showing as
+`action_required` is waiting on a maintainer to approve it from the Actions tab, not a failure —
+approve it there to see the actual result. Treat an `action_required`/pending run the same as a
+failing one: don't merge until it has actually run and passed.

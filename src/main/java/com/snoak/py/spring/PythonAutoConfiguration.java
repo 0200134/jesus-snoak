@@ -86,8 +86,28 @@ public class PythonAutoConfiguration {
     @ConditionalOnProperty(prefix = "snoak.python.web", name = "enabled", havingValue = "true")
     static class WebConfiguration {
         @Bean
-        PythonController pythonController(ResilientPythonExecutor executor, PythonProperties props) {
-            return new PythonController(executor, props);
+        @ConditionalOnMissingBean
+        SecurityGuard securityGuard(PythonProperties props) {
+            return new SecurityGuard(props.getSecurity());
+        }
+
+        @Bean
+        org.springframework.boot.web.servlet.FilterRegistrationBean<BodyLimitFilter> snoakBodyLimit(PythonProperties props) {
+            var reg = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(
+                    new BodyLimitFilter(props.getWeb().getMaxBodyBytes()));
+            reg.addUrlPatterns(props.getWeb().getPath());
+            reg.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE);
+            return reg;
+        }
+
+        @Bean
+        PythonController pythonController(ResilientPythonExecutor executor, PythonProperties props, SecurityGuard guard) {
+            if (props.getWeb().getApiKey() == null || props.getWeb().getApiKey().isEmpty()) {
+                System.getLogger(PythonController.class.getName()).log(System.Logger.Level.WARNING,
+                        "snoak.python.web.enabled=true without snoak.python.web.api-key: the endpoint executes caller-supplied code "
+                                + "and is UNAUTHENTICATED; set an api-key or protect it with Spring Security");
+            }
+            return new PythonController(executor, props, guard);
         }
     }
 }

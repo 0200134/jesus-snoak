@@ -16,6 +16,7 @@ public class PythonProperties {
     private final Web web = new Web();
     private final Resilience resilience = new Resilience();
     private final Net net = new Net();
+    private final Security security = new Security();
 
     public Limits toLimits() {
         return Limits.defaults().withMaxSteps(maxSteps).withMaxCallDepth(maxCallDepth)
@@ -35,6 +36,36 @@ public class PythonProperties {
     public Web getWeb() { return web; }
     public Resilience getResilience() { return resilience; }
     public Net getNet() { return net; }
+    public Security getSecurity() { return security; }
+
+    /** IDS/IPS/vaccine for the REST endpoint ({@code snoak.python.security.*}); on by default. */
+    public static class Security {
+        private boolean enabled = true;
+        private boolean vaccine = true;
+        private int maxRequestsPerMinute = 120;
+        private int maxStrikes = 5;
+        private long strikeWindowSeconds = 60;
+        private long banSeconds = 300;
+        private int maxTrackedClients = 10_000;
+        private java.util.List<String> extraSignatures = new java.util.ArrayList<>();
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean v) { this.enabled = v; }
+        public boolean isVaccine() { return vaccine; }
+        public void setVaccine(boolean v) { this.vaccine = v; }
+        public int getMaxRequestsPerMinute() { return maxRequestsPerMinute; }
+        public void setMaxRequestsPerMinute(int v) { this.maxRequestsPerMinute = v; }
+        public int getMaxStrikes() { return maxStrikes; }
+        public void setMaxStrikes(int v) { this.maxStrikes = Math.max(1, v); }
+        public long getStrikeWindowSeconds() { return strikeWindowSeconds; }
+        public void setStrikeWindowSeconds(long v) { this.strikeWindowSeconds = Math.max(1, v); }
+        public long getBanSeconds() { return banSeconds; }
+        public void setBanSeconds(long v) { this.banSeconds = Math.max(1, v); }
+        public int getMaxTrackedClients() { return maxTrackedClients; }
+        public void setMaxTrackedClients(int v) { this.maxTrackedClients = Math.max(1, v); }
+        public java.util.List<String> getExtraSignatures() { return extraSignatures; }
+        public void setExtraSignatures(java.util.List<String> v) { this.extraSignatures = v; }
+    }
 
     /** Script networking ({@code snoak.python.net.*}); off by default. */
     public static class Net {
@@ -87,6 +118,10 @@ public class PythonProperties {
         private String apiKey = "";
 
         private int maxVariables = 100;
+        private long maxBodyBytes = 1_048_576L;
+
+        public long getMaxBodyBytes() { return maxBodyBytes; }
+        public void setMaxBodyBytes(long v) { this.maxBodyBytes = Math.max(1, v); }
 
         public int getMaxVariables() { return maxVariables; }
         public void setMaxVariables(int v) { this.maxVariables = v; }

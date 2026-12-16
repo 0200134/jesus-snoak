@@ -274,4 +274,17 @@ except AssertionError as e:
     void syntaxErrorReportsLine() {
         assertEquals(2, assertThrows(PyException.class, () -> engine.run("x = 1\ny = = 2")).line());
     }
+
+    @Test
+    void growthAndBuiltinLoopsAreBounded() {
+        PythonEngine e = new PythonEngine(Limits.defaults().withMaxMillis(1500));
+        assertEquals("LimitError", e.runSafe("l=[0]\nfor i in range(40):\n    l = l + l", Map.of()).errorKind());
+        assertEquals("LimitError", e.runSafe("print(sum(range(10**12)))", Map.of()).errorKind());
+    }
+
+    @Test
+    void benchmarkWorkloadsAllSucceed() {
+        PythonEngine e = new PythonEngine(Limits.defaults());
+        for (String src : Benchmark.WORKLOADS.values()) assertTrue(e.runSafe(src, Map.of()).ok(), src);
+    }
 }

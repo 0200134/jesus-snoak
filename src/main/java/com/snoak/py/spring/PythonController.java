@@ -6,6 +6,7 @@ import com.snoak.py.ResilientPythonExecutor;
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import java.util.Map;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import java.nio.charset.StandardCharsets;
@@ -24,22 +25,37 @@ public class PythonController {
 
     private final ResilientPythonExecutor executor;
     private final PythonProperties props;
+    private final SecurityGuard guard;
 
-    public PythonController(ResilientPythonExecutor executor, PythonProperties props) {
+    public PythonController(ResilientPythonExecutor executor, PythonProperties props, SecurityGuard guard) {
         this.executor = executor;
         this.props = props;
+        this.guard = guard;
     }
 
     @PostMapping("${snoak.python.web.path:/python/run}")
     public ResponseEntity<RunResponse> run(@RequestBody RunRequest req,
-            @RequestHeader(value = "X-Snoak-Key", required = false) String key) {
-        ResponseEntity<RunResponse> r = handle(req, key);
+            @RequestHeader(value = "X-Snoak-Key", required = false) String key, HttpServletRequest http) {
+        ResponseEntity<RunResponse> r = handle(req, key, http.getRemoteAddr());
         return ResponseEntity.status(r.getStatusCode()).headers(r.getHeaders())
-                .header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").body(r.getBody());
+                .header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+                .header("X-Frame-Options", "DENY").header("Referrer-Policy", "no-referrer").body(r.getBody());
     }
 
-    private ResponseEntity<RunResponse> handle(RunRequest req, String key) {
+    private ResponseEntity<RunResponse> handle(RunRequest req, String key, String client) {
+        switch (guard.admit(client)) {
+            case BANNED -> {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new RunResponse("", Map.of(), "forbidden", null));
+            }
+            case RATE_LIMITED -> {
+                return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", "60")
+                        .body(new RunResponse("", Map.of(), "too many requests", null));
+            }
+            default -> { }
+        }
         if (!authorized(key)) {
+            guard.strike(client, "AUTH_FAILURE", "invalid or missing key");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(new RunResponse("", Map.of(), "unauthorized", null));
         }
@@ -53,6 +69,11 @@ public class PythonController {
         if (req.variables() != null && req.variables().size() > props.getWeb().getMaxVariables()) {
             return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
                     .body(new RunResponse("", Map.of(), "too many variables", null));
+        }
+        String hit = guard.scan(req.source());
+        if (hit != null) {
+            guard.strike(client, "VACCINE", hit);
+            return ResponseEntity.badRequest().body(new RunResponse("", Map.of(), "source rejected by security policy", null));
         }
         try {
             PythonEngine.Result r = executor.run(req.source(), req.variables() == null ? Map.of() : req.variables());
@@ -77,6 +98,15 @@ public class PythonController {
         String expected = props.getWeb().getApiKey();
         if (expected == null || expected.isEmpty()) return true;
         if (key == null) return false;
-        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), key.getBytes(StandardCharsets.UTF_8));
+        return MessageDigest.isEqual(sha256(expected), sha256(key));
+    }
+
+    // Hashing first makes the comparison independent of the key length.
+    private static byte[] sha256(String s) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }
