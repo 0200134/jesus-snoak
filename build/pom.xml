@@ -10,5 +10,6 @@
   <modules>
     <module>..</module>
     <module>../scala</module>
+    <module>../cli</module>
   </modules>
 </project>

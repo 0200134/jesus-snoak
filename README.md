@@ -12,8 +12,19 @@ mvn -q compile
 echo 'print(sum(range(10)))' | java -cp target/classes com.snoak.py.Main
 # or: java -cp target/classes com.snoak.py.Main path/to/script.snk
 ```
-Run the test suite with `mvn test` (or `mvn -f build/pom.xml test` to include the [Scala module](#scala)),
-and the [benchmarks](#benchmarking) with `java -cp target/classes com.snoak.py.Benchmark`.
+Run the test suite with `mvn test` (or `mvn -f build/pom.xml test` to include the [Scala](#scala)
+and [CLI](#cli-jar) modules), and the [benchmarks](#benchmarking) with
+`java -cp target/classes com.snoak.py.Benchmark`.
+
+## CLI jar
+For a single file to hand to someone else (no Maven, no classpath setup):
+```
+mvn -q -f build/pom.xml -pl ../cli -am -DskipTests package
+java -jar cli/target/snoak-cli.jar path/to/script.snk   # or pipe a script on stdin
+```
+`cli/` is a separate reactor module (like [`scala/`](#scala)) that bundles `com.snoak.py.Main` and
+its dependencies into one runnable jar via `maven-shade-plugin`; the plain `snoak-py` library jar
+used for embedding is never shaded, so consumers' classpaths are unaffected.
 
 ## Embedding
 ```java

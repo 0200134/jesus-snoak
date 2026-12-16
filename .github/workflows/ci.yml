@@ -56,3 +56,17 @@ jobs:
           cache: maven
       - run: mvn -B -q compile
       - run: java -cp target/classes com.snoak.py.Benchmark 50
+
+  cli:
+    name: CLI jar smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn -B -q -f build/pom.xml -pl ../cli -am -DskipTests package
+      - run: echo 'print(sum(range(10)))' | java -jar cli/target/snoak-cli.jar
