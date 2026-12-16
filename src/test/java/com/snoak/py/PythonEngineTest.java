@@ -13,6 +13,27 @@ class PythonEngineTest {
     private String out(String src) { return engine.run(src).output(); }
 
     @Test
+    void decoratorsWrapFunctionsBottomUp() {
+        assertEquals("5 6\n", out("""
+def twice(f):
+    def w(x):
+        return f(f(x))
+    return w
+
+def plus(n):
+    return lambda f: lambda x: f(x) + n
+
+@plus(1)
+@twice
+def inc(x):
+    return x + 2
+
+print(inc(0), inc(1))
+"""));
+        assertThrows(PyException.class, () -> engine.run("@twice\nx = 1\n"));
+    }
+
+    @Test
     void functionalStyleComprehensionsAndHigherOrderBuiltins() {
         assertEquals("[0, 4, 16] {1: 1, 2: 4} [1, 3, 2, 4]\n", out("""
 evens = [x * x for x in range(6) if x % 2 == 0]

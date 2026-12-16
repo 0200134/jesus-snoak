@@ -130,10 +130,28 @@ final class Parser {
         return body;
     }
 
+    /** {@code @d1 @d2 def f} desugars to {@code def f} followed by {@code f = d1(d2(f))}. */
+    private void decorated(List<Stmt> out) {
+        List<Expr> decorators = new ArrayList<>();
+        while (accept("@")) {
+            decorators.add(expr());
+            if (peek().type() != T.NEWLINE) throw err("expected newline after decorator");
+            p++;
+        }
+        if (!(peek().type() == T.KW && peek().text().equals("def"))) throw err("decorators must be followed by 'def'");
+        p++;
+        Def d = (Def) def();
+        out.add(d);
+        Expr value = new Name(d.name(), d.line());
+        for (int i = decorators.size() - 1; i >= 0; i--) value = new Call(decorators.get(i), List.of(value), d.line());
+        out.add(new Assign(new Name(d.name(), d.line()), value, d.line()));
+    }
+
     private void statement(List<Stmt> out) {
         Token t = peek();
         int line = t.line();
         if (contractAhead()) { out.add(contractStmt()); return; }
+        if (at("@")) { decorated(out); return; }
         if (t.type() == T.KW) {
             switch (t.text()) {
                 case "if" -> { p++; out.add(ifRest()); return; }

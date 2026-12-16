@@ -23,6 +23,8 @@ capped by `max-requests`, `max-response-bytes` and `timeout-millis`. Failures ra
 VPN is optional and external (Snoak never builds tunnels): `proxy-host`/`proxy-port` force every request through an HTTP
 proxy/VPN gateway (no direct fallback, host allow-list still applies), and `vpn-networks` (CIDRs such as `10.8.0.0/24`)
 permit private addresses only inside those subnets.
+Meta-programming: decorators (`@d` / `@factory(args)`, stacked, applied bottom-up) desugar to `f = d(f)`; they run
+inside the same sandbox and limits, with no `eval`/`exec` or reflection.
 Contracts: `requires`/`ensures` (with `result` and `old_<param>`) at the top of a `def`, `invariant`/`decreases` in a loop;
 violations raise `PreconditionError`/`PostconditionError`/`InvariantError`/`VariantError` (all `ContractError`).
 `engine.verify(src)` is a *bounded* model checker, not a proof: it runs each contract-bearing top-level function on
