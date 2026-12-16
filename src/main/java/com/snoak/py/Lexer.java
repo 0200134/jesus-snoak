@@ -17,8 +17,8 @@ final class Lexer {
     static final Set<String> KEYWORDS = Set.of("def", "return", "if", "elif", "else", "while", "for", "in",
             "break", "continue", "pass", "and", "or", "not", "True", "False", "None", "try", "except",
             "finally", "raise", "as", "lambda", "is", "assert");
-    private static final String[] OPS = {"**=", "//=", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=",
-            "**", "//", "->", "&", "@", "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}", ",", ":", ".", ";"};
+    private static final String[] OPS = {"**=", "//=", "==", "=>", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=",
+            "**", "//", "->", "&", "@", "$", "!", "+", "-", "*", "/", "%", "<", ">", "=", "(", ")", "[", "]", "{", "}", ",", ":", ".", ";"};
 
     private final String src;
     private int pos;

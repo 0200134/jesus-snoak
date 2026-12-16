@@ -13,6 +13,19 @@ class PythonEngineTest {
     private String out(String src) { return engine.run(src).output(); }
 
     @Test
+    void macrosExpandAtParseTimeWithoutPrecedenceLeaks() {
+        assertEquals("9 14 13\n", out("""
+macro square($x) => $x * $x
+macro sum_sq($a, $b) => square!($a) + square!($b)
+macro two() => 2
+print(square!(1 + 2), sum_sq!(2, 3) + two!() - 1, sum_sq!(2, 3))
+"""));
+        assertThrows(PyException.class, () -> engine.run("macro f($x) => $x\nprint(f!(1, 2))\n"));
+        assertThrows(PyException.class, () -> engine.run("macro f($x) => f!($x)\nprint(f!(1))\n"));
+        assertThrows(PyException.class, () -> engine.run("macro f($x) => $y\n"));
+    }
+
+    @Test
     void decoratorsWrapFunctionsBottomUp() {
         assertEquals("5 6\n", out("""
 def twice(f):

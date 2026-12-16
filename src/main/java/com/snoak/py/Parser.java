@@ -13,7 +13,7 @@ final class Parser {
     private final List<Token> toks;
     private int p;
 
-    Parser(String src) { this.toks = new Lexer(src).lex(); }
+    Parser(String src) { this.toks = Macros.expand(new Lexer(src).lex()); }
 
     List<Stmt> parseProgram() {
         List<Stmt> out = new ArrayList<>();

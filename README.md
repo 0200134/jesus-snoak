@@ -23,6 +23,9 @@ capped by `max-requests`, `max-response-bytes` and `timeout-millis`. Failures ra
 VPN is optional and external (Snoak never builds tunnels): `proxy-host`/`proxy-port` force every request through an HTTP
 proxy/VPN gateway (no direct fallback, host allow-list still applies), and `vpn-networks` (CIDRs such as `10.8.0.0/24`)
 permit private addresses only inside those subnets.
+Macros (like Rust's `macro_rules!`, parse-time and token-level): `macro square($x) => $x * $x` on one line, then
+`square!(1 + 2)` expands to `((1 + 2) * (1 + 2))`. Arguments and results are parenthesised (no precedence leaks), arity is
+checked, and expansion depth/size are capped so recursive macros raise `SyntaxError`.
 Meta-programming: decorators (`@d` / `@factory(args)`, stacked, applied bottom-up) desugar to `f = d(f)`; they run
 inside the same sandbox and limits, with no `eval`/`exec` or reflection.
 Contracts: `requires`/`ensures` (with `result` and `old_<param>`) at the top of a `def`, `invariant`/`decreases` in a loop;
