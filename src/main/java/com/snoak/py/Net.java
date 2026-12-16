@@ -125,6 +125,8 @@ final class Net {
 
         Response send(Request r) {
             if (++requests > policy.maxRequests()) throw new PyException("LimitError", "network request limit exceeded");
+            // Re-check right before connecting (DNS can change between validate() and here, e.g. DNS rebinding).
+            if (!policy.allowPrivateAddresses() && !policy.hasProxy()) checkPublic(r.uri.getHost());
             long left = remainingMillis.getAsLong();
             if (left <= 0) throw new PyException("LimitError", "time limit exceeded");
             long timeout = Math.min(Math.min(policy.timeoutMillis(), left), r.timeoutMillis > 0 ? r.timeoutMillis : Long.MAX_VALUE);

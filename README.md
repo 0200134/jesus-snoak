@@ -93,3 +93,10 @@ Runs five workloads (loop, fib, collections, strings, math) and prints runs/s, w
 process CPU ms/run (an energy proxy), GC time and heap use, plus JVM/OS/CPU info so results from
 different machines (e.g. Xeon vs. GCP) can be compared. CPU time is not energy: measure real
 energy with an external meter (RAPL or a power meter) over the same workload.
+
+## Safety hardening
+
+`net` re-checks that the target host resolves to a public address immediately before connecting,
+not only when the request is built. This narrows the window for DNS-rebinding attacks, where a
+hostname that passes the initial check resolves to a private/loopback address by the time the
+request is actually sent.
