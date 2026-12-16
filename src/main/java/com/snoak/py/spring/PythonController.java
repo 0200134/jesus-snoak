@@ -38,7 +38,9 @@ public class PythonController {
             @RequestHeader(value = "X-Snoak-Key", required = false) String key, HttpServletRequest http) {
         ResponseEntity<RunResponse> r = handle(req, key, http.getRemoteAddr());
         return ResponseEntity.status(r.getStatusCode()).headers(r.getHeaders())
-                .header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff").body(r.getBody());
+                .header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+                .header("X-Frame-Options", "DENY").header("Referrer-Policy", "no-referrer").body(r.getBody());
     }
 
     private ResponseEntity<RunResponse> handle(RunRequest req, String key, String client) {
@@ -96,6 +98,15 @@ public class PythonController {
         String expected = props.getWeb().getApiKey();
         if (expected == null || expected.isEmpty()) return true;
         if (key == null) return false;
-        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), key.getBytes(StandardCharsets.UTF_8));
+        return MessageDigest.isEqual(sha256(expected), sha256(key));
+    }
+
+    // Hashing first makes the comparison independent of the key length.
+    private static byte[] sha256(String s) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

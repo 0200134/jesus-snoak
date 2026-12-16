@@ -69,6 +69,26 @@ class PythonSpringIntegrationTest {
     }
 
     @org.junit.jupiter.api.Nested
+    @SpringBootTest(properties = {"snoak.python.web.enabled=true", "snoak.python.web.max-body-bytes=200"})
+    @AutoConfigureMockMvc
+    class BodyLimit {
+        @Autowired MockMvc m;
+
+        @Test
+        void oversizedBodyIs413AndResponsesCarrySecurityHeaders() throws Exception {
+            String big = "{\"source\":\"print(1)\",\"variables\":{\"x\":\"" + "a".repeat(500) + "\"}}";
+            m.perform(post("/python/run").contentType(MediaType.APPLICATION_JSON).content(big))
+                    .andExpect(status().isPayloadTooLarge());
+            m.perform(post("/python/run").contentType(MediaType.APPLICATION_JSON).content("{\"source\":\"print(1)\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                            .string("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                            .string("X-Frame-Options", "DENY"));
+        }
+    }
+
+    @org.junit.jupiter.api.Nested
     @SpringBootTest(properties = {"snoak.python.web.enabled=true", "snoak.python.security.max-strikes=2",
             "snoak.python.security.max-requests-per-minute=50"})
     @AutoConfigureMockMvc

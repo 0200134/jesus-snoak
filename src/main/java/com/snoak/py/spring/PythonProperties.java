@@ -118,6 +118,10 @@ public class PythonProperties {
         private String apiKey = "";
 
         private int maxVariables = 100;
+        private long maxBodyBytes = 1_048_576L;
+
+        public long getMaxBodyBytes() { return maxBodyBytes; }
+        public void setMaxBodyBytes(long v) { this.maxBodyBytes = Math.max(1, v); }
 
         public int getMaxVariables() { return maxVariables; }
         public void setMaxVariables(int v) { this.maxVariables = v; }

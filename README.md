@@ -65,6 +65,10 @@ The REST endpoint is guarded by `SecurityGuard` (`snoak.python.security.*`, on b
 - **IDS**: every refusal, strike and ban is logged (never the script source) and kept in a bounded ring buffer
   exposed by `SecurityGuard.recentEvents()`.
 This is in-process and per-instance; it does not replace a network firewall or WAF.
+Also: request bodies over `snoak.python.web.max-body-bytes` (default 1 MiB, enforced for chunked bodies too) are rejected with
+413 before parsing, responses carry `Content-Security-Policy: default-src 'none'`, `X-Frame-Options: DENY` and
+`Referrer-Policy: no-referrer`, the API-key comparison hashes both sides first (no length leak), and a startup warning is
+logged when the endpoint is enabled without an `api-key`.
 
 ## Scala
 `scala/` is a separate Scala 3 module with a never-throwing wrapper: `Snoak().run(src, Map("xs" -> List(1, 2)))` returns
