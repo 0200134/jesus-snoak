@@ -50,7 +50,8 @@ Add the jar; a `PythonEngine` bean is auto-configured from `snoak.python.*` (`ma
 `snoak.python.web.enabled=true` and put it behind authentication. Set `snoak.python.web.api-key` to require a matching
 `X-Snoak-Key` header (401 otherwise); responses carry `no-store`/`nosniff` headers and `max-variables` (default 100) caps injected variables; this is a minimal guard, not a replacement for Spring Security/TLS.
 
-Build/test: `mvn test`
+Build/test: `mvn test`. Results do not depend on the OS, default locale or charset: line endings are normalised, string case
+mapping/number formatting use `Locale.ROOT`, and math uses `StrictMath` (bit-identical across platforms).
 
 ## Resilience
 `ResilientPythonExecutor` (auto-configured bean, used by the REST endpoint) adds a Resilience4j bulkhead,

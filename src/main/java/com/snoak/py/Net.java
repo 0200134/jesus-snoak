@@ -390,7 +390,7 @@ final class Net {
                         case '\n' -> sb.append("\\n");
                         case '\r' -> sb.append("\\r");
                         case '\t' -> sb.append("\\t");
-                        default -> { if (c < 0x20) sb.append(String.format("\\u%04x", (int) c)); else sb.append(c); }
+                        default -> { if (c < 0x20) sb.append(String.format(Locale.ROOT, "\\u%04x", (int) c)); else sb.append(c); }
                     }
                 }
                 sb.append('"');

@@ -49,6 +49,17 @@ class PythonEngineTest {
     }
 
     @Test
+    void stringBehaviourIgnoresDefaultLocale() {
+        var old = java.util.Locale.getDefault();
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));
+        try {
+            assertEquals("TITLE title Title\n", out("print('title'.upper(), 'TITLE'.lower(), 'tITLE'.capitalize())"));
+        } finally {
+            java.util.Locale.setDefault(old);
+        }
+    }
+
+    @Test
     void macrosExpandAtParseTimeWithoutPrecedenceLeaks() {
         assertEquals("9 14 13\n", out("""
 macro square($x) => $x * $x

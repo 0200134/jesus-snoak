@@ -456,7 +456,7 @@ final class Interpreter {
                     case "/": if (y == 0) throw zero(line); return (double) x / y;
                     case "//": if (y == 0) throw zero(line); return Math.floorDiv(x, y);
                     case "%": if (y == 0) throw zero(line); return Math.floorMod(x, y);
-                    case "**": return y >= 0 ? (Object) ipow(x, y) : (Object) Math.pow(x, y);
+                    case "**": return y >= 0 ? (Object) ipow(x, y) : (Object) StrictMath.pow(x, y);
                     default: break;
                 }
             } catch (ArithmeticException e) {
@@ -472,7 +472,7 @@ final class Interpreter {
                 case "/": if (q == 0) throw zero(line); return p / q;
                 case "//": if (q == 0) throw zero(line); return Math.floor(p / q);
                 case "%": if (q == 0) throw zero(line); return p - Math.floor(p / q) * q;
-                case "**": return Math.pow(p, q);
+                case "**": return StrictMath.pow(p, q);
                 default: break;
             }
         }

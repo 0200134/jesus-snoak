@@ -19,30 +19,30 @@ final class Maths {
         g.put("inf", Double.POSITIVE_INFINITY);
         g.put("nan", Double.NaN);
 
-        unary(g, "sqrt", Math::sqrt, x -> x >= 0);
-        unary(g, "exp", Math::exp, x -> true);
-        unary(g, "sin", Math::sin, x -> !Double.isInfinite(x));
-        unary(g, "cos", Math::cos, x -> !Double.isInfinite(x));
-        unary(g, "tan", Math::tan, x -> !Double.isInfinite(x));
-        unary(g, "asin", Math::asin, x -> x >= -1 && x <= 1);
-        unary(g, "acos", Math::acos, x -> x >= -1 && x <= 1);
-        unary(g, "atan", Math::atan, x -> true);
+        unary(g, "sqrt", StrictMath::sqrt, x -> x >= 0);
+        unary(g, "exp", StrictMath::exp, x -> true);
+        unary(g, "sin", StrictMath::sin, x -> !Double.isInfinite(x));
+        unary(g, "cos", StrictMath::cos, x -> !Double.isInfinite(x));
+        unary(g, "tan", StrictMath::tan, x -> !Double.isInfinite(x));
+        unary(g, "asin", StrictMath::asin, x -> x >= -1 && x <= 1);
+        unary(g, "acos", StrictMath::acos, x -> x >= -1 && x <= 1);
+        unary(g, "atan", StrictMath::atan, x -> true);
         unary(g, "log2", x -> Double.isInfinite(x) ? x : Math.getExponent(x) >= Double.MIN_EXPONENT && x == Math.scalb(1.0, Math.getExponent(x))
-                ? Math.getExponent(x) : Math.log(x) / Math.log(2), x -> x > 0);
-        unary(g, "log10", Math::log10, x -> x > 0);
-        unary(g, "degrees", Math::toDegrees, x -> true);
-        unary(g, "radians", Math::toRadians, x -> true);
+                ? Math.getExponent(x) : StrictMath.log(x) / StrictMath.log(2), x -> x > 0);
+        unary(g, "log10", StrictMath::log10, x -> x > 0);
+        unary(g, "degrees", StrictMath::toDegrees, x -> true);
+        unary(g, "radians", StrictMath::toRadians, x -> true);
 
         g.put("log", (Builtin) a -> {
             double x = num(a, 0, "log");
             if (!(x > 0)) throw domain();
-            if (a.size() < 2) return Math.log(x);
+            if (a.size() < 2) return StrictMath.log(x);
             double b = num(a, 1, "log");
             if (!(b > 0) || b == 1) throw domain();
-            return Math.log(x) / Math.log(b);
+            return StrictMath.log(x) / StrictMath.log(b);
         });
-        g.put("atan2", (Builtin) a -> Math.atan2(num(a, 0, "atan2"), num(a, 1, "atan2")));
-        g.put("hypot", (Builtin) a -> Math.hypot(num(a, 0, "hypot"), num(a, 1, "hypot")));
+        g.put("atan2", (Builtin) a -> StrictMath.atan2(num(a, 0, "atan2"), num(a, 1, "atan2")));
+        g.put("hypot", (Builtin) a -> StrictMath.hypot(num(a, 0, "hypot"), num(a, 1, "hypot")));
         g.put("floor", (Builtin) a -> toInt(Math.floor(num(a, 0, "floor"))));
         g.put("ceil", (Builtin) a -> toInt(Math.ceil(num(a, 0, "ceil"))));
         g.put("trunc", (Builtin) a -> { double x = num(a, 0, "trunc"); return toInt(x < 0 ? Math.ceil(x) : Math.floor(x)); });
