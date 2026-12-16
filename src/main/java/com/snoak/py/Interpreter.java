@@ -478,8 +478,9 @@ final class Interpreter {
         }
         if (op.equals("+")) {
             if (a instanceof String x && b instanceof String y) return checkStr(x.concat(y), line);
-            if (a instanceof PyTuple x && b instanceof PyTuple y) { List<Object> r = new ArrayList<>(x); r.addAll(y); return new PyTuple(r); }
+            if (a instanceof PyTuple x && b instanceof PyTuple y) { checkSize((long) x.size() + y.size(), line); List<Object> r = new ArrayList<>(x); r.addAll(y); return new PyTuple(r); }
             if (a instanceof List<?> x && b instanceof List<?> y && !(a instanceof PyTuple) && !(b instanceof PyTuple)) {
+                checkSize((long) x.size() + y.size(), line);
                 List<Object> r = new ArrayList<>(x); r.addAll(y); return r;
             }
         }
@@ -498,6 +499,10 @@ final class Interpreter {
         }
         if (op.equals("%") && a instanceof String fmt) return Methods.percentFormat(this, fmt, b);
         throw new PyException("TypeError", "unsupported operand type(s) for " + op + ": '" + typeName(a) + "' and '" + typeName(b) + "'", line);
+    }
+
+    private void checkSize(long n, int line) {
+        if (n > limits.maxCollectionSize()) throw new PyException("LimitError", "list too large", line);
     }
 
     private String checkStr(String s, int line) {
@@ -600,7 +605,13 @@ final class Interpreter {
     }
 
     Iterable<Object> iterate(Object o) {
-        if (o instanceof PyRange r) return r;
+        if (o instanceof PyRange r) return () -> {
+            java.util.Iterator<Object> it = r.iterator();
+            return new java.util.Iterator<>() {
+                public boolean hasNext() { return it.hasNext(); }
+                public Object next() { tick(); return it.next(); }
+            };
+        };
         if (o instanceof List<?> l) { @SuppressWarnings("unchecked") List<Object> lo = new ArrayList<>((List<Object>) l); return lo; }
         if (o instanceof Map<?, ?> m) return new ArrayList<>(m.keySet());
         if (o instanceof String s) {
