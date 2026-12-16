@@ -13,6 +13,16 @@ class PythonEngineTest {
     private String out(String src) { return engine.run(src).output(); }
 
     @Test
+    void mathBuiltins() {
+        assertEquals("3.0 3 -3 4 6 12 3628800 10 5 8\n", out(
+                "print(sqrt(9), floor(3.7), floor(-2.5), ceil(3.2), gcd(12, 18), lcm(4, 6), factorial(10), comb(5, 2), isqrt(30), powmod(2, 3, 100))"));
+        assertEquals("True 0.0 1.0 2.0\n", out("print(abs(sin(pi) - 0.0) < 1e-9, log(1), exp(0), log(100, 10))"));
+        assertThrows(PyException.class, () -> engine.run("sqrt(-1)"));
+        assertThrows(PyException.class, () -> engine.run("factorial(21)"));
+        assertThrows(PyException.class, () -> engine.run("log(0)"));
+    }
+
+    @Test
     void macrosExpandAtParseTimeWithoutPrecedenceLeaks() {
         assertEquals("9 14 13\n", out("""
 macro square($x) => $x * $x

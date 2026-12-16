@@ -1,0 +1,129 @@
+package com.snoak.py;
+
+import com.snoak.py.Interpreter.Builtin;
+import java.math.BigInteger;
+import java.util.List;
+import java.util.Map;
+import java.util.function.DoubleUnaryOperator;
+
+/** Pure numeric built-ins (a small {@code math} module): constants, elementary functions and integer helpers. */
+final class Maths {
+    private Maths() {}
+
+    private static final int MAX_FACTORIAL = 20; // largest n whose factorial fits in a long
+
+    static void install(Map<String, Object> g) {
+        g.put("pi", Math.PI);
+        g.put("tau", 2 * Math.PI);
+        g.put("E", Math.E);
+        g.put("inf", Double.POSITIVE_INFINITY);
+        g.put("nan", Double.NaN);
+
+        unary(g, "sqrt", Math::sqrt, x -> x >= 0);
+        unary(g, "exp", Math::exp, x -> true);
+        unary(g, "sin", Math::sin, x -> !Double.isInfinite(x));
+        unary(g, "cos", Math::cos, x -> !Double.isInfinite(x));
+        unary(g, "tan", Math::tan, x -> !Double.isInfinite(x));
+        unary(g, "asin", Math::asin, x -> x >= -1 && x <= 1);
+        unary(g, "acos", Math::acos, x -> x >= -1 && x <= 1);
+        unary(g, "atan", Math::atan, x -> true);
+        unary(g, "log2", x -> Math.log(x) / Math.log(2), x -> x > 0);
+        unary(g, "log10", Math::log10, x -> x > 0);
+        unary(g, "degrees", Math::toDegrees, x -> true);
+        unary(g, "radians", Math::toRadians, x -> true);
+
+        g.put("log", (Builtin) a -> {
+            double x = num(a, 0, "log");
+            if (!(x > 0)) throw domain();
+            if (a.size() < 2) return Math.log(x);
+            double b = num(a, 1, "log");
+            if (!(b > 0) || b == 1) throw domain();
+            return Math.log(x) / Math.log(b);
+        });
+        g.put("atan2", (Builtin) a -> Math.atan2(num(a, 0, "atan2"), num(a, 1, "atan2")));
+        g.put("hypot", (Builtin) a -> Math.hypot(num(a, 0, "hypot"), num(a, 1, "hypot")));
+        g.put("floor", (Builtin) a -> toInt(Math.floor(num(a, 0, "floor"))));
+        g.put("ceil", (Builtin) a -> toInt(Math.ceil(num(a, 0, "ceil"))));
+        g.put("trunc", (Builtin) a -> { double x = num(a, 0, "trunc"); return toInt(x < 0 ? Math.ceil(x) : Math.floor(x)); });
+        g.put("sign", (Builtin) a -> { double x = num(a, 0, "sign"); return x > 0 ? 1L : x < 0 ? -1L : 0L; });
+        g.put("isnan", (Builtin) a -> Double.isNaN(num(a, 0, "isnan")));
+        g.put("isinf", (Builtin) a -> Double.isInfinite(num(a, 0, "isinf")));
+        g.put("clamp", (Builtin) a -> {
+            double x = num(a, 0, "clamp"), lo = num(a, 1, "clamp"), hi = num(a, 2, "clamp");
+            if (lo > hi) throw new PyException("ValueError", "clamp() lower bound exceeds upper bound");
+            return a.stream().allMatch(v -> v instanceof Long) ? (Object) (long) Math.max(lo, Math.min(hi, x)) : (Object) Math.max(lo, Math.min(hi, x));
+        });
+
+        g.put("gcd", (Builtin) a -> gcd(Builtins.toLong(arg(a, 0, "gcd")), Builtins.toLong(arg(a, 1, "gcd"))));
+        g.put("lcm", (Builtin) a -> {
+            long x = Builtins.toLong(arg(a, 0, "lcm")), y = Builtins.toLong(arg(a, 1, "lcm"));
+            if (x == 0 || y == 0) return 0L;
+            try { return Math.abs(Math.multiplyExact(x / gcd(x, y), y)); }
+            catch (ArithmeticException e) { throw new PyException("OverflowError", "integer overflow"); }
+        });
+        g.put("isqrt", (Builtin) a -> {
+            long n = Builtins.toLong(arg(a, 0, "isqrt"));
+            if (n < 0) throw domain();
+            return BigInteger.valueOf(n).sqrt().longValueExact();
+        });
+        g.put("factorial", (Builtin) a -> {
+            long n = Builtins.toLong(arg(a, 0, "factorial"));
+            if (n < 0) throw new PyException("ValueError", "factorial() not defined for negative values");
+            if (n > MAX_FACTORIAL) throw new PyException("OverflowError", "factorial() result exceeds 64 bits");
+            long r = 1;
+            for (long i = 2; i <= n; i++) r *= i;
+            return r;
+        });
+        g.put("comb", (Builtin) a -> {
+            long n = Builtins.toLong(arg(a, 0, "comb")), k = Builtins.toLong(arg(a, 1, "comb"));
+            if (n < 0 || k < 0) throw new PyException("ValueError", "comb() arguments must be non-negative");
+            if (k > n) return 0L;
+            k = Math.min(k, n - k);
+            BigInteger r = BigInteger.ONE;
+            for (long i = 1; i <= k; i++) r = r.multiply(BigInteger.valueOf(n - k + i)).divide(BigInteger.valueOf(i));
+            try { return r.longValueExact(); }
+            catch (ArithmeticException e) { throw new PyException("OverflowError", "comb() result exceeds 64 bits"); }
+        });
+        g.put("powmod", (Builtin) a -> {
+            long b = Builtins.toLong(arg(a, 0, "powmod")), x = Builtins.toLong(arg(a, 1, "powmod"));
+            long m = Builtins.toLong(arg(a, 2, "powmod"));
+            if (m <= 0) throw new PyException("ValueError", "powmod() modulus must be positive");
+            if (x < 0) throw new PyException("ValueError", "powmod() exponent must be non-negative");
+            return BigInteger.valueOf(b).modPow(BigInteger.valueOf(x), BigInteger.valueOf(m)).longValueExact();
+        });
+    }
+
+    private static void unary(Map<String, Object> g, String name, DoubleUnaryOperator f, java.util.function.DoublePredicate ok) {
+        g.put(name, (Builtin) a -> {
+            double x = num(a, 0, name);
+            if (!Double.isNaN(x) && !ok.test(x)) throw domain();
+            return f.applyAsDouble(x);
+        });
+    }
+
+    private static PyException domain() { return new PyException("ValueError", "math domain error"); }
+
+    private static Object arg(List<Object> a, int i, String fn) {
+        if (a.size() <= i) throw new PyException("TypeError", fn + "() missing required argument");
+        return a.get(i);
+    }
+
+    private static double num(List<Object> a, int i, String fn) {
+        Object v = arg(a, i, fn);
+        if (v instanceof Number n) return n.doubleValue();
+        if (v instanceof Boolean b) return b ? 1 : 0;
+        throw new PyException("TypeError", fn + "() argument must be a number, not '" + Interpreter.typeName(v) + "'");
+    }
+
+    private static long toInt(double d) {
+        if (Double.isNaN(d) || Double.isInfinite(d) || Math.abs(d) >= 9.0e18) throw new PyException("OverflowError", "cannot convert to integer");
+        return (long) d;
+    }
+
+    private static long gcd(long x, long y) {
+        x = Math.abs(x);
+        y = Math.abs(y);
+        while (y != 0) { long t = x % y; x = y; y = t; }
+        return x;
+    }
+}
