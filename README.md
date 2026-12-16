@@ -39,7 +39,8 @@ Add the jar; a `PythonEngine` bean is auto-configured from `snoak.python.*` (`ma
 @Service class Pricing { @PythonFunction("price_with_tax") public double tax(double net, int pct) { ... } }
 ```
 `POST /python/run` (`{"source": "...", "variables": {...}}`) is off by default; enable with
-`snoak.python.web.enabled=true` and put it behind authentication.
+`snoak.python.web.enabled=true` and put it behind authentication. Set `snoak.python.web.api-key` to require a matching
+`X-Snoak-Key` header (401 otherwise); responses carry `no-store`/`nosniff` headers and `max-variables` (default 100) caps injected variables; this is a minimal guard, not a replacement for Spring Security/TLS.
 
 Build/test: `mvn test`
 

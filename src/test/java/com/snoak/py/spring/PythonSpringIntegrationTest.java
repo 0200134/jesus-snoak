@@ -47,4 +47,24 @@ class PythonSpringIntegrationTest {
                 .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("LimitError")));
         run("{\"source\":\"x = = 1\"}").andExpect(status().isBadRequest());
     }
+
+    @org.junit.jupiter.api.Nested
+    @SpringBootTest(properties = {"snoak.python.web.enabled=true", "snoak.python.web.api-key=s3cret"})
+    @AutoConfigureMockMvc
+    class ApiKey {
+        @Autowired MockMvc m;
+
+        private org.springframework.test.web.servlet.ResultActions call(String key) throws Exception {
+            var rb = post("/python/run").contentType(MediaType.APPLICATION_JSON).content("{\"source\":\"print(1)\"}");
+            if (key != null) rb = rb.header("X-Snoak-Key", key);
+            return m.perform(rb);
+        }
+
+        @Test
+        void requiresMatchingKey() throws Exception {
+            call(null).andExpect(status().isUnauthorized());
+            call("wrong").andExpect(status().isUnauthorized());
+            call("s3cret").andExpect(status().isOk());
+        }
+    }
 }

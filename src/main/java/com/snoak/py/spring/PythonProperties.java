@@ -83,6 +83,15 @@ public class PythonProperties {
         /** Expose the REST endpoint. Off by default: it executes caller-supplied code, so secure it before enabling. */
         private boolean enabled = false;
         private String path = "/python/run";
+        /** If set, callers must send it in the {@code X-Snoak-Key} header (constant-time compare). */
+        private String apiKey = "";
+
+        private int maxVariables = 100;
+
+        public int getMaxVariables() { return maxVariables; }
+        public void setMaxVariables(int v) { this.maxVariables = v; }
+        public String getApiKey() { return apiKey; }
+        public void setApiKey(String v) { this.apiKey = v; }
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean v) { this.enabled = v; }
