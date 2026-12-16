@@ -23,6 +23,14 @@ capped by `max-requests`, `max-response-bytes` and `timeout-millis`. Failures ra
 VPN is optional and external (Snoak never builds tunnels): `proxy-host`/`proxy-port` force every request through an HTTP
 proxy/VPN gateway (no direct fallback, host allow-list still applies), and `vpn-networks` (CIDRs such as `10.8.0.0/24`)
 permit private addresses only inside those subnets.
+Math (always available, no import): constants `pi`, `tau`, `E`, `inf`, `nan`; `sqrt exp log log2 log10 sin cos tan asin acos atan atan2
+hypot degrees radians floor ceil trunc sign clamp isnan isinf` and integer `gcd lcm isqrt factorial comb powmod`. Domain errors raise
+`ValueError`; 64-bit overflow raises `OverflowError` (`factorial` caps at 20).
+Macros (like Rust's `macro_rules!`, parse-time and token-level): `macro square($x) => $x * $x` on one top-level line, then
+`square!(1 + 2)` expands to `((1 + 2) * (1 + 2))`. Arguments and results are parenthesised (no precedence leaks), arity is
+checked, and expansion depth/size are capped so recursive macros raise `SyntaxError`.
+Meta-programming: decorators (`@d` / `@factory(args)`, stacked, applied bottom-up) desugar to `f = d(f)`; they run
+inside the same sandbox and limits, with no `eval`/`exec` or reflection.
 Contracts: `requires`/`ensures` (with `result` and `old_<param>`) at the top of a `def`, `invariant`/`decreases` in a loop;
 violations raise `PreconditionError`/`PostconditionError`/`InvariantError`/`VariantError` (all `ContractError`).
 `engine.verify(src)` is a *bounded* model checker, not a proof: it runs each contract-bearing top-level function on
@@ -42,7 +50,8 @@ Add the jar; a `PythonEngine` bean is auto-configured from `snoak.python.*` (`ma
 `snoak.python.web.enabled=true` and put it behind authentication. Set `snoak.python.web.api-key` to require a matching
 `X-Snoak-Key` header (401 otherwise); responses carry `no-store`/`nosniff` headers and `max-variables` (default 100) caps injected variables; this is a minimal guard, not a replacement for Spring Security/TLS.
 
-Build/test: `mvn test`
+Build/test: `mvn test`. Results do not depend on the OS, default locale or charset: line endings are normalised, string case
+mapping/number formatting use `Locale.ROOT`, and math uses `StrictMath` (bit-identical across platforms).
 
 ## Resilience
 `ResilientPythonExecutor` (auto-configured bean, used by the REST endpoint) adds a Resilience4j bulkhead,

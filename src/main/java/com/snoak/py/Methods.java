@@ -35,12 +35,12 @@ final class Methods {
 
     private static Object str(Interpreter in, String s, String n, List<Object> a) {
         switch (n) {
-            case "upper": return s.toUpperCase();
-            case "lower": return s.toLowerCase();
+            case "upper": return s.toUpperCase(java.util.Locale.ROOT);
+            case "lower": return s.toLowerCase(java.util.Locale.ROOT);
             case "strip": return a.isEmpty() ? s.strip() : stripChars(s, sarg(a, 0, n), true, true);
             case "lstrip": return a.isEmpty() ? s.stripLeading() : stripChars(s, sarg(a, 0, n), true, false);
             case "rstrip": return a.isEmpty() ? s.stripTrailing() : stripChars(s, sarg(a, 0, n), false, true);
-            case "capitalize": return s.isEmpty() ? s : s.substring(0, 1).toUpperCase() + s.substring(1).toLowerCase();
+            case "capitalize": return s.isEmpty() ? s : s.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + s.substring(1).toLowerCase(java.util.Locale.ROOT);
             case "title": {
                 StringBuilder sb = new StringBuilder();
                 boolean up = true;
@@ -232,7 +232,7 @@ final class Methods {
                 case 's' -> sb.append(Interpreter.str(v));
                 case 'r' -> sb.append(Interpreter.repr(v));
                 case 'd' -> sb.append(v instanceof Number nn ? String.valueOf(nn.longValue()) : Interpreter.str(v));
-                case 'f' -> sb.append(String.format("%f", ((Number) v).doubleValue()));
+                case 'f' -> sb.append(String.format(java.util.Locale.ROOT, "%f", ((Number) v).doubleValue()));
                 default -> throw new PyException("ValueError", "unsupported format character '" + f + "'");
             }
         }

@@ -13,6 +13,87 @@ class PythonEngineTest {
     private String out(String src) { return engine.run(src).output(); }
 
     @Test
+    void mathBuiltins() {
+        assertEquals("3.0 3 -3 4 6 12 3628800 10 5 8\n", out(
+                "print(sqrt(9), floor(3.7), floor(-2.5), ceil(3.2), gcd(12, 18), lcm(4, 6), factorial(10), comb(5, 2), isqrt(30), powmod(2, 3, 100))"));
+        assertEquals("True 0.0 1.0 2.0\n", out("print(abs(sin(pi) - 0.0) < 1e-9, log(1), exp(0), log(100, 10))"));
+        assertThrows(PyException.class, () -> engine.run("sqrt(-1)"));
+        assertThrows(PyException.class, () -> engine.run("factorial(21)"));
+        assertThrows(PyException.class, () -> engine.run("log(0)"));
+    }
+
+    @Test
+    void mathEdgeCasesStayBoundedAndExact() {
+        assertEquals("3.0 10 0\n", out("print(log2(8), comb(62, 31) // comb(62, 31) * 10, lcm(0, 5))"));
+        assertEquals("1\n", out("print(gcd(-9223372036854775807 - 1, 3))"));
+        assertThrows(PyException.class, () -> engine.run("comb(4000000000000000000, 2000000000000000000)"));
+        assertThrows(PyException.class, () -> engine.run("gcd(-9223372036854775807 - 1, 0)"));
+        assertThrows(PyException.class, () -> engine.run("floor(inf)"));
+        assertThrows(PyException.class, () -> engine.run("sqrt('x')"));
+    }
+
+    @Test
+    void malformedMacrosAreSyntaxErrorsNotInternalErrors() {
+        for (String src : new String[] {"macro f(", "macro f($x", "macro f($x) =>", "macro f($x) =>\nf!(",
+                "macro f($x) => $x\nf!(", "macro f($x) => $x\nf!()", "macro f($x) => $x\nf!(,)", "macro f($ ) => 1", "macro f($x, $x) => 1",
+                "macro f() => 1\nmacro f() => 2", "$", "x = 1 !", "f!(1)"}) {
+            var o = engine.runSafe(src, Map.of());
+            assertEquals("SyntaxError", o.errorKind(), src);
+        }
+    }
+
+    @Test
+    void macroInsideBlockIsRejectedAndClampKeepsInts() {
+        assertEquals("SyntaxError", engine.runSafe("def f():\n    macro g($x) => $x\n    return 1\n", Map.of()).errorKind());
+        assertEquals("3 1\n", out("print(clamp(5, 1, 3), clamp(True, 0, 1))"));
+    }
+
+    @Test
+    void stringBehaviourIgnoresDefaultLocale() {
+        var old = java.util.Locale.getDefault();
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));
+        try {
+            assertEquals("TITLE title Title\n", out("print('title'.upper(), 'TITLE'.lower(), 'tITLE'.capitalize())"));
+        } finally {
+            java.util.Locale.setDefault(old);
+        }
+    }
+
+    @Test
+    void macrosExpandAtParseTimeWithoutPrecedenceLeaks() {
+        assertEquals("9 14 13\n", out("""
+macro square($x) => $x * $x
+macro sum_sq($a, $b) => square!($a) + square!($b)
+macro two() => 2
+print(square!(1 + 2), sum_sq!(2, 3) + two!() - 1, sum_sq!(2, 3))
+"""));
+        assertThrows(PyException.class, () -> engine.run("macro f($x) => $x\nprint(f!(1, 2))\n"));
+        assertThrows(PyException.class, () -> engine.run("macro f($x) => f!($x)\nprint(f!(1))\n"));
+        assertThrows(PyException.class, () -> engine.run("macro f($x) => $y\n"));
+    }
+
+    @Test
+    void decoratorsWrapFunctionsBottomUp() {
+        assertEquals("5 6\n", out("""
+def twice(f):
+    def w(x):
+        return f(f(x))
+    return w
+
+def plus(n):
+    return lambda f: lambda x: f(x) + n
+
+@plus(1)
+@twice
+def inc(x):
+    return x + 2
+
+print(inc(0), inc(1))
+"""));
+        assertThrows(PyException.class, () -> engine.run("@twice\nx = 1\n"));
+    }
+
+    @Test
     void functionalStyleComprehensionsAndHigherOrderBuiltins() {
         assertEquals("[0, 4, 16] {1: 1, 2: 4} [1, 3, 2, 4]\n", out("""
 evens = [x * x for x in range(6) if x % 2 == 0]

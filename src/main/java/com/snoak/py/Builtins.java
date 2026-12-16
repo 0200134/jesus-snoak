@@ -11,6 +11,7 @@ final class Builtins {
     private Builtins() {}
 
     static void install(Interpreter in, Map<String, Object> g) {
+        Maths.install(g);
         g.put("print", (Builtin) a -> {
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < a.size(); i++) { if (i > 0) sb.append(' '); sb.append(Interpreter.str(a.get(i))); }
