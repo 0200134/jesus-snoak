@@ -123,3 +123,18 @@ energy with an external meter (RAPL or a power meter) over the same workload.
 not only when the request is built. This narrows the window for DNS-rebinding attacks, where a
 hostname that passes the initial check resolves to a private/loopback address by the time the
 request is actually sent.
+
+## CI and CodeQL
+
+`.github/workflows/ci.yml` runs on every pull request only (not on a schedule, not on
+`pull_request_target`). `codeql.yml` runs on every pull request and also weekly on a fixed schedule
+(`cron: '0 3 * * 1'`), so dependency/compiler changes get re-scanned even without a new PR; neither
+workflow ever runs with write access or secrets against untrusted fork code, since the `GITHUB_TOKEN`
+for a `pull_request` run from a fork is always read-only with no repository secrets, and a scheduled
+run always uses the default branch, never a fork's code. Both workflows declare the minimum
+permissions they need (`contents: read`, plus `security-events: write` for CodeQL to upload results)
+rather than inheriting the repository default. CodeQL runs `security-extended` queries over the
+Java/Kotlin build; results appear under the repository's Security tab. A workflow run showing as
+`action_required` is waiting on a maintainer to approve it from the Actions tab, not a failure —
+approve it there to see the actual result. Treat an `action_required`/pending run the same as a
+failing one: don't merge until it has actually run and passed.
