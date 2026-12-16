@@ -19,6 +19,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 
 /**
@@ -28,6 +33,13 @@ import java.util.function.LongSupplier;
  */
 final class Net {
     private Net() {}
+
+    /** Enforces the per-request deadline while a response body is streaming. */
+    private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "snoak-net-watchdog");
+        t.setDaemon(true);
+        return t;
+    });
 
     private static PyException netErr(String msg) { return new PyException("NetworkError", msg); }
 
@@ -143,9 +155,27 @@ final class Net {
                 r.headers.forEach(b::header);
                 b.method(r.method, r.body == null ? HttpRequest.BodyPublishers.noBody()
                         : HttpRequest.BodyPublishers.ofString(r.body, StandardCharsets.UTF_8));
+                long deadline = System.nanoTime() + Duration.ofMillis(Math.max(1, timeout)).toNanos();
                 HttpResponse<InputStream> resp = client.send(b.build(), HttpResponse.BodyHandlers.ofInputStream());
-                try (InputStream in = resp.body()) {
-                    byte[] data = in.readNBytes((int) Math.min(policy.maxResponseBytes() + 1, Integer.MAX_VALUE - 8));
+                // HttpRequest.timeout() only covers the wait for the response headers, so the body read gets its own
+                // deadline: a watchdog closes the stream, which unblocks the reader and releases the connection.
+                InputStream in = resp.body();
+                AtomicBoolean timedOut = new AtomicBoolean();
+                ScheduledFuture<?> watchdog = WATCHDOG.schedule(() -> {
+                    timedOut.set(true);
+                    try { in.close(); } catch (IOException ignored) { /* closing only aborts the read */ }
+                }, Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                try (in) {
+                    byte[] data;
+                    try {
+                        data = in.readNBytes((int) Math.min(policy.maxResponseBytes() + 1, Integer.MAX_VALUE - 8));
+                    } catch (IOException e) {
+                        if (timedOut.get()) throw new PyException("TimeoutError", "request timed out");
+                        throw e;
+                    } finally {
+                        watchdog.cancel(false);
+                    }
+                    if (timedOut.get()) throw new PyException("TimeoutError", "request timed out");
                     if (data.length > policy.maxResponseBytes()) throw new PyException("LimitError", "response size limit exceeded");
                     Map<String, String> hs = new LinkedHashMap<>();
                     resp.headers().map().forEach((k, v) -> hs.put(k.toLowerCase(Locale.ROOT), String.join(", ", v)));
