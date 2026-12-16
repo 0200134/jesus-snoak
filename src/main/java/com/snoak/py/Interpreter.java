@@ -487,13 +487,13 @@ final class Interpreter {
         if (op.equals("*")) {
             if (b instanceof Long n && (a instanceof String || a instanceof List)) { Object t = a; a = b; b = t; }
             if (a instanceof Long n && b instanceof String str) {
-                if (n * (long) str.length() > limits.maxCollectionSize()) throw new PyException("LimitError", "string too large", line);
-                return n <= 0 ? "" : str.repeat((int) (long) n);
+                checkRepeat(n, str.length(), "string", line);
+                return n <= 0 || str.isEmpty() ? "" : str.repeat((int) (long) n);
             }
             if (a instanceof Long n && b instanceof List<?> l) {
-                if (n * (long) l.size() > limits.maxCollectionSize()) throw new PyException("LimitError", "list too large", line);
+                checkRepeat(n, l.size(), "list", line);
                 List<Object> r = new ArrayList<>();
-                for (long i = 0; i < n; i++) r.addAll(l);
+                for (long i = 0; i < n && !l.isEmpty(); i++) { tick(); r.addAll(l); }
                 return b instanceof PyTuple ? new PyTuple(r) : r;
             }
         }
@@ -505,6 +505,13 @@ final class Interpreter {
         if (n > limits.maxCollectionSize()) throw new PyException("LimitError", "list too large", line);
     }
 
+    // An overflowing n * unit cannot be below the limit, so it is reported as too large.
+    private void checkRepeat(long n, long unit, String what, int line) {
+        long total;
+        try { total = Math.multiplyExact(n, unit); } catch (ArithmeticException e) { total = Long.MAX_VALUE; }
+        if (total > limits.maxCollectionSize()) throw new PyException("LimitError", what + " too large", line);
+    }
+
     private String checkStr(String s, int line) {
         if (s.length() > limits.maxCollectionSize()) throw new PyException("LimitError", "string too large", line);
         return s;
@@ -512,9 +519,17 @@ final class Interpreter {
 
     private static PyException zero(int line) { return new PyException("ZeroDivisionError", "division by zero", line); }
 
+    // Exponentiation by squaring: O(log exp) multiplications, so huge exponents cannot stall the interpreter.
     private long ipow(long base, long exp) {
+        if (base == 0 || base == 1) return exp == 0 ? 1 : base;
+        if (base == -1) return exp % 2 == 0 ? 1 : -1;
         long r = 1;
-        for (long i = 0; i < exp; i++) { r = Math.multiplyExact(r, base); if (r == 0 || r == 1 && base == 1) break; }
+        while (exp > 0) {
+            tick();
+            if ((exp & 1) == 1) r = Math.multiplyExact(r, base);
+            exp >>= 1;
+            if (exp > 0) base = Math.multiplyExact(base, base);
+        }
         return r;
     }
 

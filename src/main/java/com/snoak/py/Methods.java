@@ -60,7 +60,13 @@ final class Methods {
                 for (int i = s.indexOf(sub); i >= 0; i = s.indexOf(sub, i + sub.length())) c++;
                 return c;
             }
-            case "replace": return s.replace(sarg(a, 0, n), sarg(a, 1, n));
+            case "replace": {
+                String from = sarg(a, 0, n), to = sarg(a, 1, n);
+                long hits = from.isEmpty() ? s.length() + 1L : 0;
+                for (int i = from.isEmpty() ? -1 : s.indexOf(from); i >= 0; i = s.indexOf(from, i + from.length())) hits++;
+                if (s.length() + hits * ((long) to.length() - from.length()) > in.limits().maxCollectionSize()) throw new PyException("LimitError", "string too large");
+                return s.replace(from, to);
+            }
             case "isdigit": return !s.isEmpty() && s.chars().allMatch(Character::isDigit);
             case "isalpha": return !s.isEmpty() && s.chars().allMatch(Character::isLetter);
             case "split": {

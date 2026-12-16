@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -286,5 +287,36 @@ except AssertionError as e:
     void benchmarkWorkloadsAllSucceed() {
         PythonEngine e = new PythonEngine(Limits.defaults());
         for (String src : Benchmark.WORKLOADS.values()) assertTrue(e.runSafe(src, Map.of()).ok(), src);
+    }
+
+    @Test
+    void powerWithBaseMinusOneReturnsWithoutSpinning() {
+        assertEquals("1 -1 0 1 1024 -8\n", out("print((-1) ** 1000, (-1) ** 1001, 0 ** 1000000000000000000, 1 ** 1000000000000000000, 2 ** 10, (-2) ** 3)"));
+        assertEquals("1\n", out("print((-1) ** 1000000000000000000)"));
+    }
+
+    @Test
+    void repetitionTicksEachStepAndRejectsOverflowingSizes() {
+        assertEquals("LimitError", new PythonEngine(Limits.defaults().withMaxSteps(1_000)).runSafe("x = [0] * 5000", null).errorKind());
+        assertEquals("LimitError", engine.runSafe("x = 'ab' * 4611686018427387909", null).errorKind());
+        assertEquals("LimitError", engine.runSafe("x = [1, 2] * 4611686018427387904", null).errorKind());
+        assertEquals("0 0\n", out("print(len('' * 2147483648), len([] * 4611686018427387904))"));
+    }
+
+    @Test
+    void replaceRespectsCollectionLimit() {
+        PythonEngine small = new PythonEngine(new Limits(5_000_000L, 200, 2000L, 1_000_000L, 100));
+        assertEquals("LimitError", small.runSafe("t = ('a' * 50).replace('a', 'bbb')", null).errorKind());
+        assertEquals("100\n", small.run("print(len(('a' * 50).replace('a', 'bb')))").output());
+        assertEquals("xaxbx\n", small.run("print('ab'.replace('', 'x'))").output());
+    }
+
+    @Test
+    void guestMemoryExhaustionIsALimitErrorAndDoesNotOpenTheBreaker() {
+        PythonEngine e = new PythonEngine(Limits.defaults()).register("exhaust", a -> { throw new OutOfMemoryError("simulated"); });
+        assertEquals("LimitError", e.runSafe("exhaust()", null).errorKind());
+        ResilientPythonExecutor r = new ResilientPythonExecutor(e, ResilientPythonExecutor.Config.defaults());
+        for (int i = 0; i < 10; i++) r.runSafe("exhaust()", Map.of());
+        assertEquals(CircuitBreaker.State.CLOSED, r.circuitBreaker().getState());
     }
 }

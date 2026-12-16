@@ -115,6 +115,9 @@ public final class PythonEngine {
                 Map<String, Object> g = new LinkedHashMap<>();
                 in.globals().forEach((k, v) -> { if (!(v instanceof Interpreter.Builtin) && !(v instanceof Interpreter.Native) && !k.startsWith("_")) g.put(k, v); });
                 outcome.set(g);
+            } catch (OutOfMemoryError e) {
+                // Guest-driven allocation blow-up is a resource limit, not a host fault, so it must not trip the circuit breaker.
+                outcome.set(new PyException("LimitError", "memory limit exceeded"));
             } catch (Throwable e) {
                 outcome.set(e);
             }
