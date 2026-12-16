@@ -158,6 +158,37 @@ class NetworkIntegrationTest {
     }
 
     @Test
+    void aStalledBodyTimesOutPromptlyAndTheConnectionIsClosed() throws Exception {
+        var clientGone = new java.util.concurrent.CountDownLatch(1);
+        HttpServer slow = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        slow.setExecutor(java.util.concurrent.Executors.newCachedThreadPool(r -> { Thread t = new Thread(r); t.setDaemon(true); return t; }));
+        slow.createContext("/stall", ex -> {
+            ex.sendResponseHeaders(200, 100_000);
+            try (var os = ex.getResponseBody()) {
+                os.write("hello".getBytes(StandardCharsets.UTF_8));
+                os.flush();
+                // Trickle forever; a write only fails once the client has dropped the connection.
+                while (true) { Thread.sleep(50); os.write('x'); os.flush(); }
+            } catch (InterruptedException | java.io.IOException e) {
+                clientGone.countDown();
+            }
+        });
+        slow.start();
+        try {
+            long start = System.nanoTime();
+            var o = new PythonEngine(Limits.defaults().withMaxMillis(30_000)).withNet(open().withTimeoutMillis(500)).runSafe(
+                    "net.get('http://localhost:" + slow.getAddress().getPort() + "/stall').send()", java.util.Map.of());
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+            assertEquals("TimeoutError", o.errorKind(), o.errorMessage());
+            org.junit.jupiter.api.Assertions.assertTrue(elapsedMs < 5_000, "timed out too late: " + elapsedMs + "ms");
+            org.junit.jupiter.api.Assertions.assertTrue(clientGone.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                    "connection was not released after the timeout");
+        } finally {
+            slow.stop(0);
+        }
+    }
+
+    @Test
     void eachRunReleasesItsHttpClient() throws Exception {
         long before = selectorThreads();
         PythonEngine e = engine(open());
