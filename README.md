@@ -53,6 +53,11 @@ Add the jar; a `PythonEngine` bean is auto-configured from `snoak.python.*` (`ma
 Build/test: `mvn test`. Results do not depend on the OS, default locale or charset: line endings are normalised, string case
 mapping/number formatting use `Locale.ROOT`, and math uses `StrictMath` (bit-identical across platforms).
 
+## Scala
+`scala/` is a separate Scala 3 module with a never-throwing wrapper: `Snoak().run(src, Map("xs" -> List(1, 2)))` returns
+`Either[ScriptError, ScriptResult]` (globals converted to Scala `Vector`/`Map`; `Option`/`Int` accepted as variables), plus `runVerified`.
+Build and test both modules together without installing anything: `mvn -f build/pom.xml test`.
+
 ## Resilience
 `ResilientPythonExecutor` (auto-configured bean, used by the REST endpoint) adds a Resilience4j bulkhead,
 circuit breaker and optional retry around the engine; per-run timeouts come from `snoak.python.max-millis`.
