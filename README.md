@@ -3,6 +3,18 @@
 # snoak
 Sandboxed Python-syntax interpreter written in Java 21, with Spring Boot 3 auto-configuration.
 
+## Quickstart (5 minutes)
+Requires JDK 21+ and Maven.
+```
+git clone https://github.com/0200134/snoak.git
+cd snoak
+mvn -q compile
+echo 'print(sum(range(10)))' | java -cp target/classes com.snoak.py.Main
+# or: java -cp target/classes com.snoak.py.Main path/to/script.snk
+```
+Run the test suite with `mvn test` (or `mvn -f build/pom.xml test` to include the [Scala module](#scala)),
+and the [benchmarks](#benchmarking) with `java -cp target/classes com.snoak.py.Benchmark`.
+
 ## Embedding
 ```java
 var engine = new PythonEngine(Limits.defaults().withMaxMillis(2000));
