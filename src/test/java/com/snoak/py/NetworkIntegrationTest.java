@@ -134,4 +134,58 @@ class NetworkIntegrationTest {
             .runSafe("net.get('http://127.0.0.1:" + server.getAddress().getPort() + "/json').send()", null);
         assertEquals("NetworkError", other.errorKind());
     }
+
+    @Test
+    void aTimeoutWhileTheBodyStreamsIsATimeoutError() throws Exception {
+        HttpServer slow = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        slow.setExecutor(java.util.concurrent.Executors.newCachedThreadPool(r -> { Thread t = new Thread(r); t.setDaemon(true); return t; }));
+        slow.createContext("/drip", ex -> {
+            ex.sendResponseHeaders(200, 40);
+            try (var os = ex.getResponseBody()) {
+                for (int i = 0; i < 40; i++) { os.write('x'); os.flush(); Thread.sleep(100); }
+            } catch (InterruptedException | java.io.IOException e) {
+                // client gave up
+            }
+        });
+        slow.start();
+        try {
+            var o = engine(open().withTimeoutMillis(600)).runSafe(
+                    "net.get('http://localhost:" + slow.getAddress().getPort() + "/drip').send()", java.util.Map.of());
+            assertEquals("TimeoutError", o.errorKind(), o.errorMessage());
+        } finally {
+            slow.stop(0);
+        }
+    }
+
+    @Test
+    void eachRunReleasesItsHttpClient() throws Exception {
+        long before = selectorThreads();
+        PythonEngine e = engine(open());
+        for (int i = 0; i < 5; i++) {
+            var o = e.runSafe("net.get('" + base + "/json').send()", java.util.Map.of());
+            org.junit.jupiter.api.Assertions.assertTrue(o.ok(), o.errorMessage());
+        }
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (selectorThreads() > before && System.nanoTime() < deadline) Thread.sleep(50);
+        org.junit.jupiter.api.Assertions.assertTrue(selectorThreads() <= before, "HttpClient selector threads left behind");
+    }
+
+    private static long selectorThreads() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> t.isAlive() && t.getName().startsWith("HttpClient-") && t.getName().contains("SelectorManager")).count();
+    }
+
+    @Test
+    void addressesThatEmbedANonPublicIpv4AreNotPublic() throws Exception {
+        for (String a : new String[] {"64:ff9b::a9fe:a9fe", "64:ff9b::7f00:1", "2002:7f00:1::1", "::7f00:1", "::ffff:10.0.0.1",
+                "0.1.2.3", "198.18.0.1", "255.255.255.255", "240.0.0.1", "192.0.0.8", "64:ff9b:1::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+                "::", "::1", "fe80::1", "fec0::1", "fc00::1", "ff02::1", "100::1", "169.254.169.254", "100.64.0.1", "172.16.0.1",
+                "192.168.1.1", "10.1.1.1", "127.0.0.1", "224.0.0.1"}) {
+            org.junit.jupiter.api.Assertions.assertTrue(Net.nonPublic(InetAddress.getByName(a).getAddress()), a);
+        }
+        for (String a : new String[] {"8.8.8.8", "1.1.1.1", "64:ff9b::808:808", "2002:808:808::1", "2606:4700:4700::1111",
+                "172.32.0.1", "100.128.0.1", "198.20.0.1", "193.0.0.1"}) {
+            assertFalse(Net.nonPublic(InetAddress.getByName(a).getAddress()), a);
+        }
+    }
 }

@@ -92,11 +92,11 @@ public record NetPolicy(boolean enabled, Set<String> allowedHosts, boolean allow
         return new NetPolicy(enabled, allowedHosts, allowHttp, allowPrivateAddresses, maxRequests, maxResponseBytes, timeoutMillis, maxChannels, maxChannelSize, proxyHost, proxyPort, cidrs);
     }
 
-    /** Minimal IPv4/IPv6 CIDR matcher. */
-    record Cidr(byte[] prefix, int bits) {
-        static Cidr parse(String text) {
+    /** Minimal IPv4/IPv6 CIDR matcher (also used by the REST firewall). Never performs a DNS lookup. */
+    public record Cidr(byte[] prefix, int bits) {
+        public static Cidr parse(String text) {
             String[] parts = text.trim().split("/", -1);
-            if (parts.length != 2 || !parts[0].matches("[0-9a-fA-F:.]+")) throw new IllegalArgumentException("invalid CIDR: " + text);
+            if (parts.length != 2 || !isIpLiteral(parts[0])) throw new IllegalArgumentException("invalid CIDR: " + text);
             try {
                 byte[] b = java.net.InetAddress.getByName(parts[0]).getAddress();
                 int bits = Integer.parseInt(parts[1]);
@@ -107,7 +107,18 @@ public record NetPolicy(boolean enabled, Set<String> allowedHosts, boolean allow
             }
         }
 
-        boolean contains(java.net.InetAddress ip) {
+        /**
+         * True for a dotted-quad IPv4 or an IPv6 literal. {@code InetAddress.getByName} only skips DNS for literals, so
+         * anything else (for example {@code cafe}, which is all hex digits) must be refused before it gets there.
+         */
+        public static boolean isIpLiteral(String s) {
+            if (s == null || s.isEmpty() || s.length() > 45) return false;
+            if (s.indexOf(':') >= 0) return s.matches("[0-9a-fA-F:.]+");
+            // Octets 0-255 without leading zeros: an out-of-range or octal-looking "address" is not passed on at all.
+            return s.matches("(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)");
+        }
+
+        public boolean contains(java.net.InetAddress ip) {
             byte[] b = ip.getAddress();
             if (b.length != prefix.length) return false;
             int full = bits / 8;

@@ -15,9 +15,10 @@ import java.util.Set;
  * Per-run timeouts are enforced by the engine's {@link Limits#maxMillis()}. Retries default to 0 because a
  * retry re-runs the whole script, repeating any side effects of host functions; enable only for idempotent hosts.
  *
- * <p>Only infrastructure failures ({@link #INFRA_ERRORS}, e.g. a failing host function) count toward the
- * circuit breaker and trigger retries; faults in the script itself (syntax errors, limit hits, guest
- * exceptions) are deterministic, so they are returned to the caller untouched.
+ * <p>Only infrastructure failures ({@link #INFRA_ERRORS} raised by the host, see {@link PyException#isInfrastructure()},
+ * e.g. a failing host function) count toward the circuit breaker and trigger retries; faults in the script itself
+ * (syntax errors, limit hits, guest exceptions, including a script's own {@code raise IOError(...)}) are deterministic,
+ * so they are returned to the caller untouched.
  */
 public final class ResilientPythonExecutor {
     static final Set<String> INFRA_ERRORS = Set.of("InternalError", "IOError", "HostError");
@@ -54,7 +55,7 @@ public final class ResilientPythonExecutor {
     }
 
     private static boolean isInfra(Throwable t) {
-        return t instanceof PyException pe && INFRA_ERRORS.contains(pe.kind());
+        return t instanceof PyException pe && pe.isInfrastructure() && INFRA_ERRORS.contains(pe.kind());
     }
 
     public PythonEngine.Result run(String source) { return run(source, Map.of()); }

@@ -18,7 +18,8 @@ import java.util.regex.Pattern;
  *   <li><b>IPS</b>: clients are rate limited, and banned for a while after repeated strikes.</li>
  *   <li><b>Vaccine</b>: submitted source is scanned for known-malicious signatures before it reaches the interpreter.</li>
  * </ul>
- * Clients are identified by the socket address only; forwarded headers are never trusted. State is bounded and fails
+ * Clients are identified by the address {@link SnoakFirewall} resolves: the socket peer, or the forwarded client when
+ * the peer is a configured trusted proxy. State is bounded and fails
  * closed: when the tracking table is full of live entries, new clients are rate limited.
  */
 public class SecurityGuard {
@@ -106,6 +107,9 @@ public class SecurityGuard {
         });
         if (banned[0]) record(client, "BANNED", "banned for " + cfg.getBanSeconds() + "s after repeated " + type);
     }
+
+    /** Records an IDS event raised elsewhere (for example by the firewall) without striking the client. */
+    public void event(String client, String type, String detail) { record(client, type, detail); }
 
     /** Vaccine: returns the name of the first matching signature, or null when the source looks clean. */
     public String scan(String source) {

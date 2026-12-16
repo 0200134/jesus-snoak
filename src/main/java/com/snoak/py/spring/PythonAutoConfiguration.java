@@ -50,6 +50,7 @@ public class PythonAutoConfiguration {
 
     private static void register(ApplicationContext ctx, String beanName, PythonEngine engine, Method m) {
         PythonFunction ann = AnnotatedElementUtils.findMergedAnnotation(m, PythonFunction.class);
+        if (ann == null) return;
         String name = ann.value().isEmpty() ? m.getName() : ann.value();
         ReflectionUtils.makeAccessible(m);
         engine.register(name, args -> {
@@ -57,25 +58,27 @@ public class PythonAutoConfiguration {
                 throw new PyException("TypeError", name + "() takes " + m.getParameterCount() + " arguments but " + args.length + " were given");
             }
             try {
-                return m.invoke(ctx.getBean(beanName), coerce(m, args));
+                return m.invoke(ctx.getBean(beanName), coerce(name, m, args));
             } catch (InvocationTargetException e) {
-                PyException pe = new PyException("HostError", name + "() failed");
-                pe.initCause(e.getTargetException());
-                throw pe;
+                throw PyException.host("HostError", name + "() failed", e.getTargetException());
             } catch (IllegalArgumentException | IllegalAccessException e) {
-                throw new PyException("TypeError", name + "(): " + e.getMessage());
+                // The reflection message is host text; the script only learns that its arguments did not fit.
+                throw new PyException("TypeError", name + "(): arguments do not match the host function's parameter types");
             }
         });
     }
 
     // Scripts only produce Long/Double; narrow them when the Java signature asks for int/float.
-    private static Object[] coerce(Method m, Object[] args) {
+    private static Object[] coerce(String name, Method m, Object[] args) {
         Class<?>[] types = m.getParameterTypes();
         Object[] out = args.clone();
         for (int i = 0; i < out.length; i++) {
             if (out[i] instanceof Long l) {
-                if (types[i] == int.class || types[i] == Integer.class) out[i] = Math.toIntExact(l);
-                else if (types[i] == double.class || types[i] == Double.class) out[i] = l.doubleValue();
+                if (types[i] == int.class || types[i] == Integer.class) {
+                    // A script-supplied value that does not fit is the script's error, not a host failure.
+                    if (l < Integer.MIN_VALUE || l > Integer.MAX_VALUE) throw new PyException("OverflowError", name + "() argument " + (i + 1) + " does not fit in a 32-bit int");
+                    out[i] = l.intValue();
+                } else if (types[i] == double.class || types[i] == Double.class) out[i] = l.doubleValue();
             }
         }
         return out;
@@ -91,13 +94,38 @@ public class PythonAutoConfiguration {
             return new SecurityGuard(props.getSecurity());
         }
 
+        /** First on the endpoint: refuses traffic before anything reads the body. */
+        @Bean
+        org.springframework.boot.web.servlet.FilterRegistrationBean<SnoakFirewall> snoakFirewall(PythonProperties props, SecurityGuard guard,
+                org.springframework.core.env.Environment env) {
+            if (containerRewritesRemoteAddress(env) && !props.getFirewall().isTrustContainerForwarding()) {
+                throw new IllegalStateException("snoak.python.web.enabled=true while the servlet container rewrites the client "
+                        + "address from forwarded headers (server.forward-headers-strategy, or its cloud-platform default): "
+                        + "the firewall and IPS would trust addresses that clients choose. Set server.forward-headers-strategy=none "
+                        + "and list your proxies in snoak.python.firewall.trusted-proxies, or accept the container's rewriting "
+                        + "with snoak.python.firewall.trust-container-forwarding=true");
+            }
+            var reg = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(new SnoakFirewall(props, guard));
+            reg.addUrlPatterns(props.getWeb().getPath());
+            reg.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE);
+            return reg;
+        }
+
         @Bean
         org.springframework.boot.web.servlet.FilterRegistrationBean<BodyLimitFilter> snoakBodyLimit(PythonProperties props) {
             var reg = new org.springframework.boot.web.servlet.FilterRegistrationBean<>(
                     new BodyLimitFilter(props.getWeb().getMaxBodyBytes()));
             reg.addUrlPatterns(props.getWeb().getPath());
-            reg.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE);
+            reg.setOrder(org.springframework.core.Ordered.HIGHEST_PRECEDENCE + 1);
             return reg;
+        }
+
+        /** Mirrors Spring Boot's own decision: an explicit strategy wins, else the detected cloud platform's default. */
+        static boolean containerRewritesRemoteAddress(org.springframework.core.env.Environment env) {
+            String strategy = env.getProperty("server.forward-headers-strategy");
+            if (strategy != null && !strategy.isBlank()) return !strategy.trim().equalsIgnoreCase("none");
+            org.springframework.boot.cloud.CloudPlatform platform = org.springframework.boot.cloud.CloudPlatform.getActive(env);
+            return platform != null && platform.isUsingForwardHeaders();
         }
 
         @Bean

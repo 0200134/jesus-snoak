@@ -24,8 +24,10 @@ final class Parser {
         return out;
     }
 
-    static Expr parseExpression(String src, int line) {
+    /** Parses an f-string replacement field; it starts at the enclosing parser's depth, so f-strings share one nesting cap. */
+    static Expr parseExpression(String src, int line, int enclosingNesting) {
         Parser ps = new Parser(src.strip());
+        ps.nesting = enclosingNesting;
         Expr e = ps.exprList();
         if (ps.peek().type() != T.NEWLINE && ps.peek().type() != T.EOF) throw ps.err("invalid expression in f-string");
         return e;
@@ -118,7 +120,14 @@ final class Parser {
         return new ContractStmt(kw.text(), new Contract(e, sb.toString(), kw.line()));
     }
 
-    private List<Stmt> loopBlock() { next = Ctx.LOOP; return block(); }
+    // break/continue need an enclosing loop and return an enclosing function; a def resets the loop context.
+    private int loopDepth, funcDepth;
+
+    private List<Stmt> loopBlock() {
+        next = Ctx.LOOP;
+        loopDepth++;
+        try { return block(); } finally { loopDepth--; }
+    }
 
     /** Moves contract statements of the two given kinds out of a body. */
     private static List<Stmt> splitContracts(List<Stmt> raw, List<Contract> first, List<Contract> second, String k1, String k2) {
@@ -246,7 +255,16 @@ final class Parser {
         }
         next = Ctx.DEF;
         List<Contract> req = new ArrayList<>(), ens = new ArrayList<>();
-        List<Stmt> body = splitContracts(block(), req, ens, "requires", "ensures");
+        int savedLoops = loopDepth;
+        loopDepth = 0;
+        funcDepth++;
+        List<Stmt> body;
+        try {
+            body = splitContracts(block(), req, ens, "requires", "ensures");
+        } finally {
+            funcDepth--;
+            loopDepth = savedLoops;
+        }
         return new Def(name, params, defaults, body, req, ens, line);
     }
 
@@ -306,9 +324,18 @@ final class Parser {
         if (t.type() == T.KW) {
             switch (t.text()) {
                 case "pass" -> { p++; return new Pass(); }
-                case "break" -> { p++; return new Break(); }
-                case "continue" -> { p++; return new Continue(); }
+                case "break" -> {
+                    if (loopDepth == 0) throw err("'break' outside loop");
+                    p++;
+                    return new Break();
+                }
+                case "continue" -> {
+                    if (loopDepth == 0) throw err("'continue' not properly in loop");
+                    p++;
+                    return new Continue();
+                }
                 case "return" -> {
+                    if (funcDepth == 0) throw err("'return' outside function");
                     p++;
                     boolean none = peek().type() == T.NEWLINE || peek().type() == T.EOF || at(";");
                     return new Return(none ? null : exprList());
@@ -375,10 +402,16 @@ final class Parser {
         return new Tuple(items);
     }
 
+    private static final int MAX_NESTING = 100;
     private int nesting;
 
+    /** One level of recursive descent; every self-recursive expression rule goes through here, so the cap holds for all. */
+    private void enter() {
+        if (++nesting > MAX_NESTING) throw err("expression nested too deeply");
+    }
+
     Expr expr() {
-        if (++nesting > 100) throw err("expression nested too deeply");
+        enter();
         try {
             return exprInner();
         } finally {
@@ -416,8 +449,9 @@ final class Parser {
     }
 
     private Expr not() {
-        if (at("not")) { int line = next().line(); return new Un("not", not(), line); }
-        return comparison();
+        if (!at("not")) return comparison();
+        enter();
+        try { int line = next().line(); return new Un("not", not(), line); } finally { nesting--; }
     }
 
     private Expr comparison() {
@@ -452,7 +486,7 @@ final class Parser {
 
     private Expr unary() {
         if (at("-") || at("+")) {
-            if (++nesting > 100) throw err("expression nested too deeply");
+            enter();
             try { Token o = next(); return new Un(o.text(), unary(), o.line()); } finally { nesting--; }
         }
         return power();
@@ -460,8 +494,9 @@ final class Parser {
 
     private Expr power() {
         Expr base = postfix();
-        if (at("**")) { Token o = next(); return new Bin("**", base, unary(), o.line()); }
-        return base;
+        if (!at("**")) return base;
+        enter();
+        try { Token o = next(); return new Bin("**", base, unary(), o.line()); } finally { nesting--; }
     }
 
     private Expr postfix() {
@@ -483,7 +518,7 @@ final class Parser {
         }
     }
 
-    // A slice is represented as a Call to the internal "slice" pseudo-function.
+    // A dedicated node rather than a call to the `slice` global, so a script that rebinds `slice` keeps working slices.
     private Expr slice() {
         Expr lo = at(":") ? null : expr();
         if (!at(":")) return lo;
@@ -491,9 +526,7 @@ final class Parser {
         Expr hi = at(":") || at("]") ? null : expr();
         Expr step = null;
         if (accept(":")) step = at("]") ? null : expr();
-        return new Call(new Name("slice", 0),
-                new ArrayList<>(java.util.Arrays.asList(lo == null ? new Const(null) : lo,
-                        hi == null ? new Const(null) : hi, step == null ? new Const(null) : step)), 0);
+        return new Slice(lo, hi, step);
     }
 
     private Expr atom() {
@@ -601,7 +634,7 @@ final class Parser {
                 }
                 if (depth != 0) throw new PyException("SyntaxError", "unterminated f-string expression", t.line());
                 if (!lit.isEmpty()) { parts.add(lit.toString()); lit.setLength(0); }
-                parts.add(parseExpression(s.substring(i + 1, j - 1), t.line()));
+                parts.add(parseExpression(s.substring(i + 1, j - 1), t.line(), nesting));
                 i = j - 1;
             } else lit.append(c);
         }

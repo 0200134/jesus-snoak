@@ -70,36 +70,48 @@ public final class Verifier {
                     + " > " + MAX_COMBINATIONS + "); lower the bound", d.line());
         }
         Interpreter in = new Interpreter(budget, new StringBuilder(), java.util.Map.of());
-        Interpreter.Builtin fn;
+        Interpreter.PyFunction fn;
         try {
             in.run(defs);
-            fn = (Interpreter.Builtin) in.globals().get(d.name());
+            // Re-bind this very def last: when a name is defined twice, the function carrying these contracts is the
+            // one to check, not whichever definition happened to come last in the file.
+            in.run(List.of(d));
+            if (!(in.globals().get(d.name()) instanceof Interpreter.PyFunction f)) {
+                return new Verification(d.name(), Status.UNKNOWN, "not a plain function", d.line());
+            }
+            fn = f;
         } catch (PyException e) {
             return new Verification(d.name(), Status.UNKNOWN, "could not load definitions: " + e.getMessage(), d.line());
         }
         long[] idx = new long[k];
         java.util.Arrays.fill(idx, -bound);
         long checked = 0, skipped = 0, inconclusive = 0;
-        String lastInconclusive = null;
+        String lastInconclusive = null, firstInconclusiveCall = null;
         int total = (int) combos;
         for (int n = 0; n < total; n++) {
             List<Object> args = new ArrayList<>();
             for (long v : idx) args.add(v);
             try {
-                fn.call(args);
-                checked++;
+                // Inputs outside the function's own precondition are skipped up front, so any PreconditionError
+                // raised while it runs comes from a call it makes (itself included) and is a real violation.
+                if (!fn.admits(args)) {
+                    skipped++;
+                } else {
+                    fn.call(args);
+                    checked++;
+                }
             } catch (PyException e) {
                 String call = d.name() + "(" + String.join(", ", args.stream().map(Interpreter::repr).toList()) + ")";
                 switch (e.kind()) {
-                    case "PreconditionError" -> {
-                        if (e.getMessage().contains(" in " + d.name() + "()")) skipped++;
-                        else return new Verification(d.name(), Status.VIOLATED, call + ": " + e.getMessage(), d.line());
-                    }
-                    case "PostconditionError", "InvariantError", "VariantError" ->
+                    case "PreconditionError", "PostconditionError", "InvariantError", "VariantError" ->
                         { return new Verification(d.name(), Status.VIOLATED, call + ": " + e.getMessage(), d.line()); }
                     case "LimitError" ->
                         { return new Verification(d.name(), Status.UNKNOWN, "verification budget exhausted after " + n + " inputs", d.line()); }
-                    case "TypeError", "NameError", "AttributeError" -> { inconclusive++; lastInconclusive = e.getMessage(); }
+                    case "TypeError", "NameError", "AttributeError" -> {
+                        inconclusive++;
+                        lastInconclusive = e.getMessage();
+                        if (firstInconclusiveCall == null) firstInconclusiveCall = call + ": " + e.getMessage();
+                    }
                     default -> { return new Verification(d.name(), Status.FAILS, call + ": " + e.getMessage(), d.line()); }
                 }
             } catch (StackOverflowError | RuntimeException e) {
@@ -115,6 +127,9 @@ public final class Verifier {
                     : "no input within the bound satisfies the preconditions (vacuous)";
             return new Verification(d.name(), Status.UNKNOWN, why, d.line());
         }
+        // Some int inputs ran cleanly, so the parameters are ints: a type or name error on another admitted input is a
+        // real failure of the function, not a sign that it expects other types.
+        if (inconclusive > 0) return new Verification(d.name(), Status.FAILS, firstInconclusiveCall, d.line());
         return new Verification(d.name(), Status.HOLDS_WITHIN_BOUND,
                 checked + " inputs checked, " + skipped + " skipped by precondition, bound " + bound, d.line());
     }

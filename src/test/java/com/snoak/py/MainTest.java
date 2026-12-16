@@ -44,4 +44,13 @@ class MainTest {
         assertEquals(1, Main.run(new String[0]));
         assertTrue(err.toString(StandardCharsets.UTF_8).contains("ZeroDivisionError"));
     }
+
+    @Test
+    void stdinIsDecodedAsUtf8WhateverTheDefaultCharset() throws Exception {
+        System.setIn(new ByteArrayInputStream("print(len('한글'))".getBytes(StandardCharsets.UTF_8)));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+        assertEquals(0, Main.run(new String[0]));
+        assertEquals("2\n", out.toString(StandardCharsets.UTF_8));
+    }
 }

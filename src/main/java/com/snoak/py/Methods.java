@@ -35,12 +35,16 @@ final class Methods {
 
     private static Object str(Interpreter in, String s, String n, List<Object> a) {
         switch (n) {
-            case "upper": return s.toUpperCase(java.util.Locale.ROOT);
-            case "lower": return s.toLowerCase(java.util.Locale.ROOT);
+            case "upper": return upper(in, s);
+            case "lower": return lower(in, s);
             case "strip": return a.isEmpty() ? s.strip() : stripChars(s, sarg(a, 0, n), true, true);
             case "lstrip": return a.isEmpty() ? s.stripLeading() : stripChars(s, sarg(a, 0, n), true, false);
             case "rstrip": return a.isEmpty() ? s.stripTrailing() : stripChars(s, sarg(a, 0, n), false, true);
-            case "capitalize": return s.isEmpty() ? s : s.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + s.substring(1).toLowerCase(java.util.Locale.ROOT);
+            case "capitalize": {
+                if (s.isEmpty()) return s;
+                int first = Character.charCount(s.codePointAt(0));
+                return upper(in, s.substring(0, first)) + lower(in, s.substring(first));
+            }
             case "title": {
                 StringBuilder sb = new StringBuilder();
                 boolean up = true;
@@ -52,23 +56,30 @@ final class Methods {
             }
             case "startswith": return s.startsWith(sarg(a, 0, n));
             case "endswith": return s.endsWith(sarg(a, 0, n));
-            case "find": return (long) s.indexOf(sarg(a, 0, n));
+            case "find": {
+                int i = s.indexOf(sarg(a, 0, n));
+                return i < 0 ? -1L : (long) s.codePointCount(0, i); // a code point index, like s[i]
+            }
             case "count": {
                 String sub = sarg(a, 0, n);
-                if (sub.isEmpty()) return (long) s.length() + 1;
+                if (sub.isEmpty()) return (long) s.codePointCount(0, s.length()) + 1;
                 long c = 0;
                 for (int i = s.indexOf(sub); i >= 0; i = s.indexOf(sub, i + sub.length())) c++;
                 return c;
             }
             case "replace": {
                 String from = sarg(a, 0, n), to = sarg(a, 1, n);
-                long hits = from.isEmpty() ? s.length() + 1L : 0;
+                long hits = from.isEmpty() ? s.codePointCount(0, s.length()) + 1L : 0;
                 for (int i = from.isEmpty() ? -1 : s.indexOf(from); i >= 0; i = s.indexOf(from, i + from.length())) hits++;
                 if (s.length() + hits * ((long) to.length() - from.length()) > in.limits().maxCollectionSize()) throw new PyException("LimitError", "string too large");
-                return s.replace(from, to);
+                if (!from.isEmpty()) return s.replace(from, to);
+                // Inserting between characters means between code points, never inside a surrogate pair.
+                StringBuilder sb = new StringBuilder().append(to);
+                s.codePoints().forEach(cp -> sb.appendCodePoint(cp).append(to));
+                return sb.toString();
             }
-            case "isdigit": return !s.isEmpty() && s.chars().allMatch(Character::isDigit);
-            case "isalpha": return !s.isEmpty() && s.chars().allMatch(Character::isLetter);
+            case "isdigit": return !s.isEmpty() && s.codePoints().allMatch(Character::isDigit);
+            case "isalpha": return !s.isEmpty() && s.codePoints().allMatch(Character::isLetter);
             case "split": {
                 List<Object> r = new ArrayList<>();
                 if (a.isEmpty() || a.get(0) == null) {
@@ -105,6 +116,7 @@ final class Methods {
                     else if (c == '{' && i + 1 < s.length() && s.charAt(i + 1) == '}') {
                         if (auto >= a.size()) throw new PyException("IndexError", "format() missing positional argument");
                         sb.append(Interpreter.str(a.get(auto++)));
+                        Interpreter.checkBuilt(sb);
                         i++;
                     } else sb.append(c);
                 }
@@ -112,6 +124,38 @@ final class Methods {
             }
             default: throw noAttr(s, n);
         }
+    }
+
+    private static final int CASE_CHUNK = 64;
+
+    /**
+     * {@code str.upper()}. The JDK reallocates its whole result for every character that expands (such as 'ß' to "SS"),
+     * which is quadratic and cannot be interrupted, so non-ASCII text is mapped in small chunks; uppercase mapping in
+     * the root locale has no context rules, so the result is identical. The result is size-checked.
+     */
+    static String upper(Interpreter in, String s) {
+        if (s.chars().allMatch(c -> c < 0x80)) return s.toUpperCase(java.util.Locale.ROOT);
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); ) {
+            int j = Math.min(s.length(), i + CASE_CHUNK);
+            if (j < s.length() && Character.isHighSurrogate(s.charAt(j - 1))) j--; // never split a surrogate pair
+            sb.append(s.substring(i, j).toUpperCase(java.util.Locale.ROOT));
+            if (sb.length() > in.limits().maxCollectionSize()) throw new PyException("LimitError", "string too large");
+            Interpreter.charge();
+            i = j;
+        }
+        return sb.toString();
+    }
+
+    /**
+     * {@code str.lower()}. In the root locale the only expanding lowercase mapping is 'İ' (U+0130) to "i̇"; spelling it
+     * out first leaves nothing to expand (and keeps the final-sigma context, as both forms are cased letters), so the
+     * JDK call stays linear.
+     */
+    static String lower(Interpreter in, String s) {
+        String t = s.indexOf('\u0130') >= 0 ? s.replace("\u0130", "i\u0307") : s;
+        if (t.length() > in.limits().maxCollectionSize()) throw new PyException("LimitError", "string too large");
+        return t.toLowerCase(java.util.Locale.ROOT);
     }
 
     private static String stripChars(String s, String chars, boolean left, boolean right) {
@@ -145,19 +189,34 @@ final class Methods {
                 return l.remove(a.isEmpty() ? l.size() - 1 : in.listIndex(l, a.get(0), 0));
             }
             case "remove": {
-                for (int i = 0; i < l.size(); i++) if (Interpreter.equal(l.get(i), arg(a, 0, n))) { l.remove(i); return null; }
+                Object x = arg(a, 0, n);
+                for (int i = 0; i < l.size(); i++) if (Interpreter.equal(l.get(i), x)) { l.remove(i); return null; }
                 throw new PyException("ValueError", "list.remove(x): x not in list");
             }
             case "index": {
-                for (int i = 0; i < l.size(); i++) if (Interpreter.equal(l.get(i), arg(a, 0, n))) return (long) i;
-                throw new PyException("ValueError", Interpreter.repr(a.get(0)) + " is not in list");
+                Object x = arg(a, 0, n);
+                for (int i = 0; i < l.size(); i++) if (Interpreter.equal(l.get(i), x)) return (long) i;
+                throw new PyException("ValueError", Interpreter.repr(x) + " is not in list");
             }
-            case "count": return l.stream().filter(x -> Interpreter.equal(x, a.get(0))).count();
+            case "count": {
+                Object x = arg(a, 0, n);
+                return l.stream().filter(y -> Interpreter.equal(y, x)).count();
+            }
             case "reverse": java.util.Collections.reverse(l); return null;
-            case "sort": l.sort((x, y) -> in.order(x, y, 0)); return null;
+            case "sort": sort(l, in); return null;
             case "copy": return new ArrayList<>(l);
             case "clear": l.clear(); return null;
             default: throw noAttr(l, n);
+        }
+    }
+
+    /** Sorts with the interpreter's order; a comparator the JDK finds inconsistent is the script's error, not ours. */
+    static void sort(List<Object> l, Interpreter in) {
+        if (l instanceof PyTuple) throw new PyException("AttributeError", "'tuple' object is immutable");
+        try {
+            l.sort((x, y) -> in.order(x, y, 0));
+        } catch (IllegalArgumentException e) {
+            throw new PyException("ValueError", "sort() found an inconsistent ordering");
         }
     }
 
@@ -186,8 +245,30 @@ final class Methods {
                 if (a.size() > 1) return a.get(1);
                 throw new PyException("KeyError", Interpreter.repr(a.get(0)));
             }
-            case "update": if (arg(a, 0, n) instanceof Map<?, ?> o) m.putAll(o); return null;
-            case "setdefault": return m.computeIfAbsent(in.hashable(arg(a, 0, n)), k -> a.size() > 1 ? a.get(1) : null);
+            case "update": {
+                Object src = arg(a, 0, n);
+                Map<Object, Object> add = new java.util.LinkedHashMap<>();
+                if (src instanceof Map<?, ?> o) add.putAll(o);
+                else for (Object pair : in.iterate(src)) {
+                    List<Object> kv = Builtins.listOf(in, pair);
+                    if (kv.size() != 2) throw new PyException("ValueError", "dict update sequence element has wrong length");
+                    add.put(in.hashable(kv.get(0)), kv.get(1));
+                }
+                long size = m.size();
+                for (Object k : add.keySet()) if (!m.containsKey(k)) size++;
+                if (size > in.limits().maxCollectionSize()) throw new PyException("LimitError", "dict too large");
+                m.putAll(add);
+                return null;
+            }
+            case "setdefault": {
+                // Not computeIfAbsent: a key mapped to None is present, and None can be stored.
+                Object k = in.hashable(arg(a, 0, n));
+                if (!m.containsKey(k)) {
+                    if (m.size() >= in.limits().maxCollectionSize()) throw new PyException("LimitError", "dict too large");
+                    m.put(k, a.size() > 1 ? a.get(1) : null);
+                }
+                return m.get(k);
+            }
             case "copy": return new java.util.LinkedHashMap<>(m);
             case "clear": m.clear(); return null;
             default: throw noAttr(m, n);
@@ -197,7 +278,13 @@ final class Methods {
     static Object slice(Object c, SliceSpec sp, int line) {
         boolean isStr = c instanceof String;
         if (!isStr && !(c instanceof List<?>)) throw new PyException("TypeError", "'" + Interpreter.typeName(c) + "' object is not sliceable", line);
-        int n = isStr ? ((String) c).length() : ((List<?>) c).size();
+        // Strings slice by code point, like len() and s[i]; a string without surrogate pairs keeps the char fast path.
+        int[] cps = null;
+        if (isStr) {
+            String str = (String) c;
+            if (str.codePointCount(0, str.length()) != str.length()) cps = str.codePoints().toArray();
+        }
+        int n = cps != null ? cps.length : isStr ? ((String) c).length() : ((List<?>) c).size();
         long step = sp.step() == null ? 1 : Builtins.toLong(sp.step());
         if (step == 0) throw new PyException("ValueError", "slice step cannot be zero", line);
         long lo, hi;
@@ -210,8 +297,11 @@ final class Methods {
         }
         List<Object> out = new ArrayList<>();
         StringBuilder sb = new StringBuilder();
-        for (long i = lo; step > 0 ? i < hi : i > hi; i += step) {
-            if (isStr) sb.append(((String) c).charAt((int) i)); else out.add(((List<?>) c).get((int) i));
+        for (long i = lo; step > 0 ? i < hi : i > hi; ) {
+            if (cps != null) sb.appendCodePoint(cps[(int) i]);
+            else if (isStr) sb.append(((String) c).charAt((int) i));
+            else out.add(((List<?>) c).get((int) i));
+            try { i = Math.addExact(i, step); } catch (ArithmeticException e) { break; } // a step past Long.MAX_VALUE is past the end
         }
         if (isStr) return sb.toString();
         return c instanceof PyTuple ? new PyTuple(out) : out;
@@ -238,9 +328,14 @@ final class Methods {
                 case 's' -> sb.append(Interpreter.str(v));
                 case 'r' -> sb.append(Interpreter.repr(v));
                 case 'd' -> sb.append(v instanceof Number nn ? String.valueOf(nn.longValue()) : Interpreter.str(v));
-                case 'f' -> sb.append(String.format(java.util.Locale.ROOT, "%f", ((Number) v).doubleValue()));
+                case 'f' -> {
+                    if (v instanceof Boolean b) v = b ? 1L : 0L;
+                    if (!(v instanceof Number num)) throw new PyException("TypeError", "%f format: a real number is required, not " + Interpreter.typeName(v));
+                    sb.append(String.format(java.util.Locale.ROOT, "%f", num.doubleValue()));
+                }
                 default -> throw new PyException("ValueError", "unsupported format character '" + f + "'");
             }
+            Interpreter.checkBuilt(sb);
         }
         return sb.toString();
     }

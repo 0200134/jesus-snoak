@@ -6,7 +6,7 @@ import java.util.List;
 final class Ast {
     private Ast() {}
 
-    sealed interface Expr permits Const, Name, Bin, Un, Logic, Compare, Call, Index, Attr, ListLit, DictLit,
+    sealed interface Expr permits Const, Name, Bin, Un, Logic, Compare, Call, Index, Slice, Attr, ListLit, DictLit,
             Tuple, IfExp, Lambda, FString, Comp {}
 
     /** One {@code for target in iter [if cond]} clause of a comprehension. */
@@ -23,6 +23,8 @@ final class Ast {
     record Compare(Expr first, List<String> ops, List<Expr> rest, int line) implements Expr {}
     record Call(Expr fn, List<Expr> args, int line) implements Expr {}
     record Index(Expr target, Expr index, int line) implements Expr {}
+    /** The {@code lo:hi:step} inside a subscript; omitted parts are null. */
+    record Slice(Expr lo, Expr hi, Expr step) implements Expr {}
     record Attr(Expr target, String name, int line) implements Expr {}
     record ListLit(List<Expr> items) implements Expr {}
     record DictLit(List<Expr> keys, List<Expr> values) implements Expr {}

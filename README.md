@@ -44,8 +44,9 @@ chainable blocks: `net.get(url).header(k, v).send().pipe(ch)`, `net.post(url, ob
 `allow-http`), never follows redirects, rejects private/loopback addresses unless `allow-private-addresses`, and is
 capped by `max-requests`, `max-response-bytes` and `timeout-millis`. Failures raise catchable `NetworkError`/`TimeoutError`.
 VPN is optional and external (Snoak never builds tunnels): `proxy-host`/`proxy-port` force every request through an HTTP
-proxy/VPN gateway (no direct fallback, host allow-list still applies), and `vpn-networks` (CIDRs such as `10.8.0.0/24`)
-permit private addresses only inside those subnets.
+proxy/VPN gateway (no direct fallback; the host allow-list still applies, but the private-address check is skipped because
+the proxy, not Snoak, resolves the host), and `vpn-networks` (CIDRs such as `10.8.0.0/24`) permit private addresses only
+inside those subnets.
 Math (always available, no import): constants `pi`, `tau`, `E`, `inf`, `nan`; `sqrt exp log log2 log10 sin cos tan asin acos atan atan2
 hypot degrees radians floor ceil trunc sign clamp isnan isinf` and integer `gcd lcm isqrt factorial comb powmod`. Domain errors raise
 `ValueError`; 64-bit overflow raises `OverflowError` (`factorial` caps at 20).
@@ -76,17 +77,27 @@ Add the jar; a `PythonEngine` bean is auto-configured from `snoak.python.*` (`ma
 Build/test: `mvn test`. Results do not depend on the OS, default locale or charset: line endings are normalised, string case
 mapping/number formatting use `Locale.ROOT`, and math uses `StrictMath` (bit-identical across platforms).
 
-## IDS / IPS / vaccine
+## IDS / IPS / vaccine / firewall
 The REST endpoint is guarded by `SecurityGuard` (`snoak.python.security.*`, on by default):
 - **IPS**: per-client rate limit (`max-requests-per-minute`, 429 + `Retry-After`) and an automatic ban (403) after
   `max-strikes` failed auth attempts or vaccine hits within `strike-window-seconds`, for `ban-seconds`. Clients are
-  identified by socket address only (forwarded headers are never trusted, so run behind a proxy that sets the real peer
-  address); state is bounded (`max-tracked-clients`) and fails closed.
+  identified by socket address (forwarded headers only via the firewall's `trusted-proxies`, below); state is bounded
+  (`max-tracked-clients`) and fails closed.
 - **Vaccine**: submitted source is scanned for known-bad signatures (`__import__`, `eval(`/`exec(`, `open(`,
   `import os`, `os.system`, path traversal, control characters; plus literal `extra-signatures`) and rejected with 400.
   It is a coarse tripwire, not a substitute for the sandbox. Disable with `vaccine=false`.
 - **IDS**: every refusal, strike and ban is logged (never the script source) and kept in a bounded ring buffer
   exposed by `SecurityGuard.recentEvents()`.
+- **Firewall** (`snoak.python.firewall.*`, on by default): the first filter on the endpoint, so it decides before the
+  body is read. It drops `deny-cidrs` and anything outside a non-empty `allow-cidrs` (403; a bare address means one host,
+  IPv4-mapped IPv6 matches IPv4 rules), drops IPS-banned clients before parsing (403), accepts only `POST` (405) with an
+  `application/json` body (415, so cross-site form posts never reach the engine), refuses any `Origin` not in
+  `allowed-origins` (403; empty refuses all browser origins), refuses requests carrying both `Content-Length` and
+  `Transfer-Encoding` (400), and caps in-flight requests per client (`max-concurrent-per-client`, default 4; 429).
+  `X-Forwarded-For` is believed only when the peer is in `trusted-proxies`: the rightmost hop that is not a trusted proxy
+  becomes the client the firewall and IPS see; hostnames in the header are never resolved. Every drop is an IDS event;
+  malformed rules fail at startup.
+
 This is in-process and per-instance; it does not replace a network firewall or WAF.
 Also: request bodies over `snoak.python.web.max-body-bytes` (default 1 MiB, enforced for chunked bodies too) are rejected with
 413 before parsing, responses carry `Content-Security-Policy: default-src 'none'`, `X-Frame-Options: DENY` and
@@ -120,7 +131,7 @@ energy with an external meter (RAPL or a power meter) over the same workload.
 ## Safety hardening
 
 `net` re-checks that the target host resolves to a public address immediately before connecting,
-not only when the request is built. This narrows the window for DNS-rebinding attacks, where a
+not only when the request is built (whenever that check applies, i.e. without `allow-private-addresses` or a proxy). This narrows the window for DNS-rebinding attacks, where a
 hostname that passes the initial check resolves to a private/loopback address by the time the
 request is actually sent.
 

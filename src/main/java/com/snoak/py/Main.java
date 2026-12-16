@@ -1,6 +1,7 @@
 package com.snoak.py;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -19,9 +20,10 @@ public final class Main {
 
     /** Testable core: returns the process exit code instead of calling {@link System#exit}. */
     static int run(String[] args) throws IOException {
+        // Both inputs are UTF-8 regardless of the platform's default charset (Files.readString is UTF-8 too).
         String source = args.length > 0
                 ? Files.readString(Path.of(args[0]))
-                : new String(System.in.readAllBytes());
+                : new String(System.in.readAllBytes(), StandardCharsets.UTF_8);
         PythonEngine engine = new PythonEngine(Limits.defaults());
         PythonEngine.Outcome o = engine.runSafe(source, Map.of());
         System.out.print(o.output());

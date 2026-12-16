@@ -76,7 +76,7 @@ public final class PythonEngine {
 
     public Limits limits() { return limits; }
 
-    /** Result of a script run: captured output plus final global variables. */
+    /** Result of a script run: captured output plus final global variables (data only; functions and exceptions are left out). */
     public record Result(String output, Map<String, Object> globals) {}
 
     public Result run(String source) { return run(source, Map.of()); }
@@ -105,21 +105,25 @@ public final class PythonEngine {
     private Result run(String source, Map<String, ?> variables, StringBuilder out) {
         AtomicReference<Object> outcome = new AtomicReference<>();
         Thread t = new Thread(null, () -> {
+            Net.Namespace ns = null;
             try {
                 Map<String, Object> host = new LinkedHashMap<>();
                 variables.forEach((k, v) -> host.put(k, normalize(v)));
-                hostFunctions.forEach((k, f) -> host.put(k, (Interpreter.Builtin) args -> f.apply(args.toArray())));
+                hostFunctions.forEach((k, f) -> host.put(k, (Interpreter.Builtin) args -> callHost(k, f, args)));
                 Interpreter in = new Interpreter(limits, out, host);
-                if (net.enabled()) in.globals().put("net", new Net.Namespace(net, in::remainingMillis));
+                if (net.enabled()) {
+                    ns = new Net.Namespace(net, in::remainingMillis);
+                    in.globals().put("net", ns);
+                }
                 in.run(new Parser(source).parseProgram());
-                Map<String, Object> g = new LinkedHashMap<>();
-                in.globals().forEach((k, v) -> { if (!(v instanceof Interpreter.Builtin) && !(v instanceof Interpreter.Native) && !k.startsWith("_")) g.put(k, v); });
-                outcome.set(g);
+                outcome.set(in.exportedGlobals());
             } catch (OutOfMemoryError e) {
                 // Guest-driven allocation blow-up is a resource limit, not a host fault, so it must not trip the circuit breaker.
                 outcome.set(new PyException("LimitError", "memory limit exceeded"));
             } catch (Throwable e) {
                 outcome.set(e);
+            } finally {
+                if (ns != null) ns.close();
             }
         }, "pyengine", STACK_BYTES);
         t.setDaemon(true);
@@ -140,6 +144,22 @@ public final class PythonEngine {
         if (r instanceof Throwable th) throw PyException.internal(th);
         @SuppressWarnings("unchecked") Map<String, Object> g = (Map<String, Object>) r;
         return new Result(out.toString(), g);
+    }
+
+    /**
+     * The host/script boundary. A host function signalling an infrastructure failure ({@code HostError},
+     * {@code InternalError}, {@code IOError}) is marked as one, and any other exception from host code becomes an
+     * InternalError; other script-level errors it throws (a TypeError for bad arguments) stay script errors. Scripts
+     * cannot raise anything from in here, so they cannot fake an infrastructure failure.
+     */
+    private static Object callHost(String name, Function<Object[], Object> f, java.util.List<Object> args) {
+        try {
+            return f.apply(args.toArray());
+        } catch (PyException e) {
+            throw ResilientPythonExecutor.INFRA_ERRORS.contains(e.kind()) ? e.asHostFailure() : e;
+        } catch (RuntimeException e) {
+            throw PyException.internal(e);
+        }
     }
 
     // Maps Java values (e.g. from JSON) onto the interpreter's value model.

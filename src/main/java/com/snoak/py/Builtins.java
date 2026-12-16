@@ -14,7 +14,12 @@ final class Builtins {
         Maths.install(g);
         g.put("print", (Builtin) a -> {
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < a.size(); i++) { if (i > 0) sb.append(' '); sb.append(Interpreter.str(a.get(i))); }
+            for (int i = 0; i < a.size(); i++) {
+                if (i > 0) sb.append(' ');
+                sb.append(Interpreter.str(a.get(i)));
+                // Stop building once the line alone would pass the output limit, instead of after.
+                if (sb.length() > in.limits().maxOutputChars()) throw new PyException("LimitError", "output limit exceeded");
+            }
             in.print(sb.append('\n').toString());
             return null;
         });
@@ -23,7 +28,10 @@ final class Builtins {
             if (v instanceof String s) return (long) s.codePointCount(0, s.length());
             if (v instanceof List<?> l) return (long) l.size();
             if (v instanceof Map<?, ?> m) return (long) m.size();
-            if (v instanceof PyRange r) return r.size();
+            if (v instanceof PyRange r) {
+                if (r.unsignedSize() < 0) throw new PyException("OverflowError", "range has more than 2**63 - 1 elements");
+                return r.size();
+            }
             throw new PyException("TypeError", "object of type '" + Interpreter.typeName(v) + "' has no len()");
         });
         g.put("range", (Builtin) a -> {
@@ -38,7 +46,7 @@ final class Builtins {
             Object v = a.isEmpty() ? 0L : a.get(0);
             if (v instanceof Long) return v;
             if (v instanceof Boolean b) return b ? 1L : 0L;
-            if (v instanceof Double d) return (long) (double) d;
+            if (v instanceof Double d) return Maths.floatToInt(d);
             if (v instanceof String s) {
                 try { return Long.parseLong(s.strip().replace("_", "")); }
                 catch (NumberFormatException e) { throw new PyException("ValueError", "invalid literal for int(): " + Interpreter.repr(s)); }
@@ -74,7 +82,11 @@ final class Builtins {
         });
         g.put("abs", (Builtin) a -> {
             Object v = arg(a, 0, "abs");
-            if (v instanceof Long l) return Math.abs(l);
+            if (v instanceof Boolean b) return b ? 1L : 0L;
+            if (v instanceof Long l) {
+                if (l == Long.MIN_VALUE) throw new PyException("OverflowError", "integer overflow");
+                return Math.abs(l);
+            }
             if (v instanceof Double d) return Math.abs(d);
             throw new PyException("TypeError", "bad operand type for abs()");
         });
@@ -82,10 +94,10 @@ final class Builtins {
             Object v = arg(a, 0, "round");
             if (!(v instanceof Number n)) throw new PyException("TypeError", "round() argument must be a number");
             if (a.size() > 1) {
-                double f = Math.pow(10, toLong(a.get(1)));
+                double f = StrictMath.pow(10, toLong(a.get(1)));
                 return Math.rint(n.doubleValue() * f) / f;
             }
-            return v instanceof Long ? v : (Object) (long) Math.rint(n.doubleValue());
+            return v instanceof Long ? v : (Object) Maths.floatToInt(Math.rint(n.doubleValue()));
         });
         g.put("sum", (Builtin) a -> {
             Object acc = a.size() > 1 ? a.get(1) : (Object) 0L;
@@ -96,7 +108,7 @@ final class Builtins {
         g.put("max", (Builtin) a -> extreme(in, a, 1, "max"));
         g.put("sorted", (Builtin) a -> {
             List<Object> l = listOf(in, arg(a, 0, "sorted"));
-            l.sort((x, y) -> in.order(x, y, 0));
+            Methods.sort(l, in);
             return l;
         });
         g.put("reversed", (Builtin) a -> {
@@ -107,7 +119,18 @@ final class Builtins {
         g.put("enumerate", (Builtin) a -> {
             List<Object> r = new ArrayList<>();
             long i = a.size() > 1 ? toLong(a.get(1)) : 0;
-            for (Object o : in.iterate(arg(a, 0, "enumerate"))) { List<Object> t = new ArrayList<>(); t.add(i++); t.add(o); r.add(new PyTuple(t)); }
+            boolean first = true;
+            for (Object o : in.iterate(arg(a, 0, "enumerate"))) {
+                if (!first) {
+                    if (i == Long.MAX_VALUE) throw new PyException("OverflowError", "enumerate() counter overflowed");
+                    i++;
+                }
+                first = false;
+                List<Object> t = new ArrayList<>();
+                t.add(i);
+                t.add(o);
+                r.add(new PyTuple(t));
+            }
             return r;
         });
         g.put("zip", (Builtin) a -> {
@@ -124,7 +147,12 @@ final class Builtins {
         });
         g.put("any", (Builtin) a -> { for (Object o : in.iterate(arg(a, 0, "any"))) if (Interpreter.truthy(o)) return true; return false; });
         g.put("all", (Builtin) a -> { for (Object o : in.iterate(arg(a, 0, "all"))) if (!Interpreter.truthy(o)) return false; return true; });
-        g.put("slice", (Builtin) a -> new Interpreter.SliceSpec(a.get(0), a.get(1), a.get(2)));
+        g.put("slice", (Builtin) a -> switch (a.size()) {
+            case 1 -> new Interpreter.SliceSpec(null, a.get(0), null);
+            case 2 -> new Interpreter.SliceSpec(a.get(0), a.get(1), null);
+            case 3 -> new Interpreter.SliceSpec(a.get(0), a.get(1), a.get(2));
+            default -> throw new PyException("TypeError", "slice() expects 1 to 3 arguments, got " + a.size());
+        });
         g.put("map", (Builtin) a -> {
             Builtin f = fn(arg(a, 0, "map"), "map");
             List<Object> r = new ArrayList<>();

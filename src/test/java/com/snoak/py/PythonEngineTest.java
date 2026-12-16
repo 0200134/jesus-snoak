@@ -1,6 +1,7 @@
 package com.snoak.py;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -195,7 +196,8 @@ except AssertionError as e:
     void hostFailuresAndHostileInputDoNotLeakOrCrash() {
         engine.register("boom", a -> { throw new IllegalStateException("secret /etc/passwd"); });
         PythonEngine.Outcome o = engine.runSafe("boom()", null);
-        assertEquals("internal error", o.errorMessage().replaceFirst("^InternalError: ", ""));
+        // The failing call's line is reported; the host's exception text never is.
+        assertEquals("internal error (line 1)", o.errorMessage().replaceFirst("^InternalError: ", ""));
         assertEquals("SyntaxError", engine.runSafe("x=" + "(".repeat(5000), null).errorKind());
         assertEquals("SyntaxError", assertThrows(PyException.class, () -> engine.verify("x=" + "(".repeat(50000))).kind());
     }
@@ -318,5 +320,125 @@ except AssertionError as e:
         ResilientPythonExecutor r = new ResilientPythonExecutor(e, ResilientPythonExecutor.Config.defaults());
         for (int i = 0; i < 10; i++) r.runSafe("exhaust()", Map.of());
         assertEquals(CircuitBreaker.State.CLOSED, r.circuitBreaker().getState());
+    }
+
+    @Test
+    void limitErrorsCannotBeSwallowedByReturnInFinally() {
+        String swallow = "def f():\n    try:\n        %s\n    finally:\n        return 1\nf()\nprint('continued')";
+        assertEquals("LimitError", engine.runSafe(swallow.formatted("x = 'a' * 100000000000"), null).errorKind());
+        assertEquals("LimitError", engine.runSafe(swallow.formatted("print('x' * 2000000)"), null).errorKind());
+        // Ordinary exceptions keep Python semantics: a return in finally discards them.
+        assertEquals("1\n", out("def f():\n    try:\n        1 / 0\n    finally:\n        return 1\nprint(f())"));
+    }
+
+    @Test
+    void notAndPowerChainsCountTowardTheNestingCap() {
+        assertEquals("SyntaxError", engine.runSafe("x = " + "not ".repeat(150) + "True", null).errorKind());
+        assertEquals("SyntaxError", engine.runSafe("x = 1" + " ** 1".repeat(150), null).errorKind());
+        assertEquals("True 16 -4\n", out("print(not not True, 2 ** 2 ** 2, -2 ** 2)"));
+    }
+
+    @Test
+    void guestMistakesAreScriptErrorsNotInternalErrors() {
+        for (String[] c : new String[][] {
+                {"range(3)['a']", "TypeError"}, {"range(5)[5]", "IndexError"}, {"slice(1, 2, 3, 4)", "TypeError"},
+                {"[1, 2].count()", "TypeError"}, {"[].index()", "TypeError"}, {"'%f' % 'x'", "TypeError"},
+                {"abs(-9223372036854775807 - 1)", "OverflowError"}, {"-(-9223372036854775807 - 1)", "OverflowError"}}) {
+            assertEquals(c[1], engine.runSafe("x = " + c[0], null).errorKind(), c[0]);
+        }
+        assertEquals("9 7 [2, 3] [1, 2] b 5 1.000000\n", out("print(range(10)[-1], range(1, 10, 3)[2], [1, 2, 3, 4][slice(1, 3)], "
+                + "[1, 2, 3][slice(2)], 'abc'[1::9223372036854775807], abs(-5), '%f' % True)"));
+    }
+
+    @Test
+    void slicingDoesNotDependOnTheSliceGlobal() {
+        assertEquals("[1, 2] [2, 3] cba\n", out("slice = [1, 2, 3][0:2]\nprint(slice, [1, 2, 3][1:], 'abc'[::-1])"));
+    }
+
+    @Test
+    void verifierFlagsRecursiveCallsThatBreakTheOwnPrecondition() {
+        String rec = "def f(n):\n    requires n >= 0\n    if n == 0:\n        return 0\n    return f(n - 2)\n";
+        Verifier.Verification v = engine.verify(rec).get(0);
+        assertEquals(Verifier.Status.VIOLATED, v.status());
+        assertTrue(v.detail().contains("PreconditionError"), v.detail());
+        assertEquals(Verifier.Status.HOLDS_WITHIN_BOUND, engine.verify(rec.replace("n == 0", "n < 2")).get(0).status());
+    }
+
+    @Test
+    void networkErrorsDoNotCarryHostExceptionText() {
+        PythonEngine e = new PythonEngine().withNet(NetPolicy.allow("localhost").withAllowHttp(true).withAllowPrivateAddresses(true));
+        PythonEngine.Outcome o = e.runSafe("net.get('http://localhost:9/').header('Host', 'x').send()", null);
+        assertEquals("ValueError", o.errorKind());
+        assertFalse(o.errorMessage().contains("restricted"), o.errorMessage());
+    }
+
+    @Test
+    void exportedGlobalsHoldOnlyScriptAndHostData() {
+        Map<String, Object> g = engine.run("try:\n    int('x')\nexcept ValueError as e:\n    err = e\nx = 1\npi = 3", Map.of("y", 2)).globals();
+        assertEquals(Map.of("x", 1L, "y", 2L, "pi", 3L), g);
+    }
+
+    @Test
+    void aScriptRaisingIoErrorItselfDoesNotOpenTheBreakerButHostFailuresDo() {
+        ResilientPythonExecutor r = new ResilientPythonExecutor(engine, ResilientPythonExecutor.Config.defaults());
+        for (int i = 0; i < 25; i++) assertEquals("IOError", r.runSafe("raise IOError('x')", Map.of()).errorKind());
+        assertEquals(CircuitBreaker.State.CLOSED, r.circuitBreaker().getState());
+        assertTrue(r.runSafe("print(1)", Map.of()).ok());
+
+        PythonEngine failing = new PythonEngine(Limits.defaults().withMaxMillis(2000))
+                .register("lookup", a -> { throw new IllegalStateException("database down"); });
+        ResilientPythonExecutor h = new ResilientPythonExecutor(failing, ResilientPythonExecutor.Config.defaults());
+        for (int i = 0; i < 10; i++) h.runSafe("lookup()", Map.of());
+        assertEquals(CircuitBreaker.State.OPEN, h.circuitBreaker().getState());
+    }
+
+    @Test
+    void exportedValuesArePlainDataAtAnyDepth() throws Exception {
+        Map<String, Object> g = engine.run("errs = []\ntry:\n    1 / 0\nexcept ZeroDivisionError as e:\n    errs.append(e)\n"
+                + "def f():\n    return 1\nfs = [f, {'k': f}]\na = [1]\na.append(a)\nr = range(3)\nt = {(1, 2): 'x'}").globals();
+        assertEquals(java.util.List.of("division by zero"), g.get("errs"));
+        assertEquals(java.util.List.of("<function f>", Map.of("k", "<function f>")), g.get("fs"));
+        assertEquals(java.util.List.of(1L, "[...]"), g.get("a"));
+        assertEquals("range(0, 3)", g.get("r"));
+        assertEquals(Map.of("(1, 2)", "x"), g.get("t"));
+        // What the REST endpoint does with it:
+        new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(g);
+
+        var deep = engine.runSafe("a = []\nfor i in range(150):\n    a = [a]", Map.of());
+        assertEquals("LimitError", deep.errorKind(), deep.errorMessage());
+    }
+
+    @Test
+    void hugeRangesIndexExactlyAndFloorDivisionOverflowRaises() {
+        assertEquals("-9223372036854775807 9223372036854775806 -4611686018427387903 1\n", out(
+                "r = range(-9223372036854775807, 9223372036854775807)\n"
+                        + "print(r[0], r[-1], range(-9223372036854775807, 9223372036854775807, 2**62)[1], range(5)[True])"));
+        assertEquals("OverflowError", engine.runSafe("len(range(-9223372036854775807, 9223372036854775807))", Map.of()).errorKind());
+        assertEquals("IndexError", engine.runSafe("range(10)[-11]", Map.of()).errorKind());
+        assertEquals("OverflowError", engine.runSafe("m = -9223372036854775807 - 1\nprint(m // -1)", Map.of()).errorKind());
+        assertEquals("4 -5\n", out("print(9 // 2, -9 // 2)"));
+    }
+
+    @Test
+    void fStringsShareTheEnclosingNestingCap() {
+        String inner = "(".repeat(60) + "1" + ")".repeat(60);
+        String src = "x = " + "(".repeat(60) + "f\"{" + inner + "}\"" + ")".repeat(60);
+        assertEquals("SyntaxError", engine.runSafe(src, Map.of()).errorKind());
+        assertEquals("1\n", out("print(f\"{(((1)))}\")"));
+    }
+
+    @Test
+    void verifierReportsCrashesOnAdmittedIntsAndChecksTheDefCarryingTheContract() {
+        String crash = "def f(x):\n    requires x >= 0\n    ensures result >= 0\n    if x == 3:\n        return 'a' + x\n    return x\n";
+        var v = engine.verify(crash).get(0);
+        assertEquals(Verifier.Status.FAILS, v.status(), v.detail());
+        assertTrue(v.detail().contains("f(3)"), v.detail());
+        assertThrows(PyException.class, () -> engine.runVerified(crash, Map.of()));
+
+        String dup = "def f(x):\n    ensures result > 0\n    return -1\ndef f(x):\n    return 1\n";
+        assertEquals(Verifier.Status.VIOLATED, engine.verify(dup).get(0).status());
+
+        String notInts = "def g(s):\n    requires len(s) > 0\n    return s\n";
+        assertEquals(Verifier.Status.UNKNOWN, engine.verify(notInts).get(0).status());
     }
 }

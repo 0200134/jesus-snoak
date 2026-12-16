@@ -17,6 +17,7 @@ public class PythonProperties {
     private final Resilience resilience = new Resilience();
     private final Net net = new Net();
     private final Security security = new Security();
+    private final Firewall firewall = new Firewall();
 
     public Limits toLimits() {
         return Limits.defaults().withMaxSteps(maxSteps).withMaxCallDepth(maxCallDepth)
@@ -37,6 +38,51 @@ public class PythonProperties {
     public Resilience getResilience() { return resilience; }
     public Net getNet() { return net; }
     public Security getSecurity() { return security; }
+    public Firewall getFirewall() { return firewall; }
+
+    /**
+     * Built-in firewall in front of the REST endpoint ({@code snoak.python.firewall.*}); on by default. It runs before
+     * the body is read, so dropped traffic costs neither parsing nor interpreter time.
+     */
+    public static class Firewall {
+        private boolean enabled = true;
+        /** CIDR ranges allowed to reach the endpoint; empty means any address that is not denied. */
+        private java.util.List<String> allowCidrs = new java.util.ArrayList<>();
+        /** CIDR ranges that are always dropped (checked before {@link #allowCidrs}). */
+        private java.util.List<String> denyCidrs = new java.util.ArrayList<>();
+        /** Reverse proxies whose {@code X-Forwarded-For} is believed; empty means the header is ignored. */
+        private java.util.List<String> trustedProxies = new java.util.ArrayList<>();
+        /** Browser origins allowed to call the endpoint; empty means a request carrying {@code Origin} is refused. */
+        private java.util.List<String> allowedOrigins = new java.util.ArrayList<>();
+        /** Refuse bodies that are not {@code application/json} (415): blocks form-based cross-site posts. */
+        private boolean requireJson = true;
+        /** In-flight requests one client may hold at once, so a single client cannot take the whole bulkhead. */
+        private int maxConcurrentPerClient = 4;
+        /**
+         * Accept a remote address the servlet container rewrote from forwarded headers
+         * ({@code server.forward-headers-strategy=native|framework}, which Spring Boot also turns on by itself on
+         * Kubernetes, Cloud Foundry, Heroku and Azure). Off by default: startup fails instead, because the container's
+         * default trusted ranges let any in-cluster client pick its own address. Prefer {@link #trustedProxies}.
+         */
+        private boolean trustContainerForwarding = false;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean v) { this.enabled = v; }
+        public java.util.List<String> getAllowCidrs() { return allowCidrs; }
+        public void setAllowCidrs(java.util.List<String> v) { this.allowCidrs = v == null ? new java.util.ArrayList<>() : v; }
+        public java.util.List<String> getDenyCidrs() { return denyCidrs; }
+        public void setDenyCidrs(java.util.List<String> v) { this.denyCidrs = v == null ? new java.util.ArrayList<>() : v; }
+        public java.util.List<String> getTrustedProxies() { return trustedProxies; }
+        public void setTrustedProxies(java.util.List<String> v) { this.trustedProxies = v == null ? new java.util.ArrayList<>() : v; }
+        public java.util.List<String> getAllowedOrigins() { return allowedOrigins; }
+        public void setAllowedOrigins(java.util.List<String> v) { this.allowedOrigins = v == null ? new java.util.ArrayList<>() : v; }
+        public boolean isRequireJson() { return requireJson; }
+        public void setRequireJson(boolean v) { this.requireJson = v; }
+        public boolean isTrustContainerForwarding() { return trustContainerForwarding; }
+        public void setTrustContainerForwarding(boolean v) { this.trustContainerForwarding = v; }
+        public int getMaxConcurrentPerClient() { return maxConcurrentPerClient; }
+        public void setMaxConcurrentPerClient(int v) { this.maxConcurrentPerClient = Math.max(1, v); }
+    }
 
     /** IDS/IPS/vaccine for the REST endpoint ({@code snoak.python.security.*}); on by default. */
     public static class Security {

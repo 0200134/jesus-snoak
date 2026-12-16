@@ -121,6 +121,14 @@ final class Maths {
         throw new PyException("TypeError", fn + "() argument must be a number, not '" + Interpreter.typeName(v) + "'");
     }
 
+    /** {@code int(float)}: exact for every float in range; nan is a ValueError and inf or out-of-range an OverflowError. */
+    static long floatToInt(double d) {
+        if (Double.isNaN(d)) throw new PyException("ValueError", "cannot convert float NaN to integer");
+        if (Double.isInfinite(d)) throw new PyException("OverflowError", "cannot convert float infinity to integer");
+        if (d >= 0x1p63 || d < -0x1p63) throw new PyException("OverflowError", "int too large to convert");
+        return (long) d;
+    }
+
     private static long toInt(double d) {
         if (Double.isNaN(d) || Double.isInfinite(d) || Math.abs(d) >= 9.0e18) throw new PyException("OverflowError", "cannot convert to integer");
         return (long) d;

@@ -3,7 +3,6 @@ package com.snoak.py;
 import com.snoak.py.Interpreter.Native;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -46,8 +45,8 @@ final class Net {
         return new PyException("AttributeError", "'" + n.typeName() + "' object has no attribute '" + m + "'");
     }
 
-    /** The {@code net} global. */
-    static final class Namespace implements Native {
+    /** The {@code net} global. {@link #close()} it when the run ends: it owns an HTTP client and its threads. */
+    static final class Namespace implements Native, AutoCloseable {
         private final NetPolicy policy;
         private final LongSupplier remainingMillis;
         private final Map<String, Channel> named = new HashMap<>();
@@ -63,6 +62,13 @@ final class Net {
         @Override public String typeName() { return "net"; }
 
         @Override public String toString() { return "<net>"; }
+
+        /** Releases the HTTP client's selector thread now instead of whenever the GC finds it. */
+        @Override public void close() {
+            HttpClient c = client;
+            client = null;
+            if (c != null) c.shutdownNow();
+        }
 
         @Override public Object call(String m, List<Object> a) {
             switch (m) {
@@ -113,13 +119,7 @@ final class Net {
             try { all = InetAddress.getAllByName(host); } catch (UnknownHostException e) { throw netErr("unknown host: " + host); }
             for (InetAddress ip : all) {
                 if (policy.inVpn(ip)) continue;
-                byte[] b = ip.getAddress();
-                boolean uniqueLocal = b.length == 16 && (b[0] & 0xfe) == 0xfc;
-                boolean cgnat = ip instanceof Inet4Address && (b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64;
-                if (ip.isAnyLocalAddress() || ip.isLoopbackAddress() || ip.isLinkLocalAddress() || ip.isSiteLocalAddress()
-                        || ip.isMulticastAddress() || uniqueLocal || cgnat) {
-                    throw netErr("host resolves to a non-public address: " + host);
-                }
+                if (nonPublic(ip.getAddress())) throw netErr("host resolves to a non-public address: " + host);
             }
         }
 
@@ -151,15 +151,18 @@ final class Net {
                     resp.headers().map().forEach((k, v) -> hs.put(k.toLowerCase(Locale.ROOT), String.join(", ", v)));
                     return new Response(resp.statusCode(), hs, new String(data, StandardCharsets.UTF_8));
                 }
-            } catch (HttpTimeoutException e) {
-                throw new PyException("TimeoutError", "request timed out");
             } catch (IOException e) {
+                // A timeout while the body is streaming arrives as an IOException wrapping the HttpTimeoutException.
+                for (Throwable c = e; c != null; c = c.getCause()) {
+                    if (c instanceof HttpTimeoutException) throw new PyException("TimeoutError", "request timed out");
+                }
                 throw netErr("request failed: " + e.getClass().getSimpleName());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new PyException("LimitError", "execution interrupted");
             } catch (IllegalArgumentException e) {
-                throw new PyException("ValueError", String.valueOf(e.getMessage()));
+                // e.g. a restricted or malformed header; the JDK's message is host text, so it stays out of the script.
+                throw new PyException("ValueError", "request rejected: invalid header or url");
             }
         }
     }
@@ -229,6 +232,53 @@ final class Net {
                 default: throw noMethod(this, m);
             }
         }
+    }
+
+    /**
+     * True for addresses a script must not reach without {@code allow-private-addresses}: private, loopback, link-local,
+     * CGNAT, multicast, reserved and unspecified ranges, and IPv6 forms that carry an IPv4 address (IPv4-mapped,
+     * IPv4-compatible, NAT64 {@code 64:ff9b::/96}, 6to4 {@code 2002::/16}) when that IPv4 address is non-public.
+     * Local-use NAT64 ({@code 64:ff9b:1::/48}) and Teredo ({@code 2001::/32}) are refused outright.
+     */
+    static boolean nonPublic(byte[] b) {
+        if (b.length == 4) return nonPublicV4(b[0] & 0xff, b[1] & 0xff, b[2] & 0xff, b[3] & 0xff);
+        if (b.length != 16) return true;
+        int w0 = ((b[0] & 0xff) << 8) | (b[1] & 0xff), w1 = ((b[2] & 0xff) << 8) | (b[3] & 0xff);
+        boolean first80Zero = true;
+        for (int i = 0; i < 10; i++) if (b[i] != 0) { first80Zero = false; break; }
+        if (first80Zero) {
+            int w5 = ((b[10] & 0xff) << 8) | (b[11] & 0xff);
+            // ::ffff:a.b.c.d (mapped) and ::a.b.c.d (compatible, which also covers :: and ::1 as 0.0.0.0 and 0.0.0.1)
+            if (w5 == 0xffff || w5 == 0) return nonPublicV4(b[12] & 0xff, b[13] & 0xff, b[14] & 0xff, b[15] & 0xff);
+            return true; // the rest of ::/80 is not routable
+        }
+        if (w0 == 0x0064 && w1 == 0xff9b) {
+            boolean wellKnown = true;
+            for (int i = 4; i < 12; i++) if (b[i] != 0) { wellKnown = false; break; }
+            if (wellKnown) return nonPublicV4(b[12] & 0xff, b[13] & 0xff, b[14] & 0xff, b[15] & 0xff);
+            return true; // 64:ff9b:1::/48 is local-use NAT64
+        }
+        if (w0 == 0x2002) return nonPublicV4(b[2] & 0xff, b[3] & 0xff, b[4] & 0xff, b[5] & 0xff);
+        if (w0 == 0x2001 && w1 == 0x0000) return true; // Teredo embeds an obfuscated client address
+        if ((b[0] & 0xfe) == 0xfc) return true;                       // fc00::/7 unique local
+        if ((b[0] & 0xff) == 0xfe && (b[1] & 0xc0) == 0x80) return true; // fe80::/10 link-local
+        if ((b[0] & 0xff) == 0xfe && (b[1] & 0xc0) == 0xc0) return true; // fec0::/10 site-local (deprecated)
+        if ((b[0] & 0xff) == 0xff) return true;                       // ff00::/8 multicast
+        if (w0 == 0x0100 && w1 == 0 && b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0) return true; // 100::/64 discard
+        return false;
+    }
+
+    private static boolean nonPublicV4(int a, int b, int c, int d) {
+        return a == 0                                  // 0.0.0.0/8 "this network"
+                || a == 10                             // 10/8 private
+                || a == 127                            // loopback
+                || (a == 100 && (b & 0xc0) == 64)      // 100.64/10 CGNAT
+                || (a == 169 && b == 254)              // link-local, cloud metadata
+                || (a == 172 && (b & 0xf0) == 16)      // 172.16/12 private
+                || (a == 192 && b == 0 && c == 0)      // 192.0.0/24 IETF protocol assignments
+                || (a == 192 && b == 168)              // 192.168/16 private
+                || (a == 198 && (b & 0xfe) == 18)      // 198.18/15 benchmarking
+                || a >= 224;                           // multicast, 240/4 reserved, broadcast
     }
 
     /** Bounded in-process queue. Non-blocking: scripts are single-threaded, so waiting could never succeed. */
