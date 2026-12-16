@@ -43,6 +43,12 @@ class PythonEngineTest {
     }
 
     @Test
+    void macroInsideBlockIsRejectedAndClampKeepsInts() {
+        assertEquals("SyntaxError", engine.runSafe("def f():\n    macro g($x) => $x\n    return 1\n", Map.of()).errorKind());
+        assertEquals("3 1\n", out("print(clamp(5, 1, 3), clamp(True, 0, 1))"));
+    }
+
+    @Test
     void macrosExpandAtParseTimeWithoutPrecedenceLeaks() {
         assertEquals("9 14 13\n", out("""
 macro square($x) => $x * $x

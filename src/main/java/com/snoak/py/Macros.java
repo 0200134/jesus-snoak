@@ -39,12 +39,16 @@ final class Macros {
 
     private List<Token> collect(List<Token> toks) {
         List<Token> out = new ArrayList<>();
-        int i = 0;
+        int i = 0, indent = 0;
         while (i < toks.size()) {
             Token t = toks.get(i);
-            boolean stmtStart = i == 0 || toks.get(i - 1).type() == T.NEWLINE;
+            if (t.type() == T.INDENT) indent++;
+            if (t.type() == T.DEDENT) indent--;
+            boolean stmtStart = i == 0 || toks.get(i - 1).type() == T.NEWLINE || toks.get(i - 1).type() == T.INDENT
+                    || toks.get(i - 1).type() == T.DEDENT;
             if (stmtStart && t.type() == T.NAME && t.text().equals("macro") && i + 2 < toks.size()
                     && toks.get(i + 1).type() == T.NAME && op(toks.get(i + 2), "(")) {
+                if (indent > 0) throw err("macros must be defined at the top level", t.line());
                 i = define(toks, i);
             } else {
                 out.add(t);

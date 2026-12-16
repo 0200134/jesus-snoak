@@ -52,7 +52,7 @@ final class Maths {
         g.put("clamp", (Builtin) a -> {
             double x = num(a, 0, "clamp"), lo = num(a, 1, "clamp"), hi = num(a, 2, "clamp");
             if (lo > hi) throw new PyException("ValueError", "clamp() lower bound exceeds upper bound");
-            return a.stream().allMatch(v -> v instanceof Long) ? (Object) (long) Math.max(lo, Math.min(hi, x)) : (Object) Math.max(lo, Math.min(hi, x));
+            return a.stream().limit(3).allMatch(v -> v instanceof Long || v instanceof Boolean) ? (Object) (long) Math.max(lo, Math.min(hi, x)) : (Object) Math.max(lo, Math.min(hi, x));
         });
 
         g.put("gcd", (Builtin) a -> {

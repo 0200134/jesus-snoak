@@ -26,7 +26,7 @@ permit private addresses only inside those subnets.
 Math (always available, no import): constants `pi`, `tau`, `E`, `inf`, `nan`; `sqrt exp log log2 log10 sin cos tan asin acos atan atan2
 hypot degrees radians floor ceil trunc sign clamp isnan isinf` and integer `gcd lcm isqrt factorial comb powmod`. Domain errors raise
 `ValueError`; 64-bit overflow raises `OverflowError` (`factorial` caps at 20).
-Macros (like Rust's `macro_rules!`, parse-time and token-level): `macro square($x) => $x * $x` on one line, then
+Macros (like Rust's `macro_rules!`, parse-time and token-level): `macro square($x) => $x * $x` on one top-level line, then
 `square!(1 + 2)` expands to `((1 + 2) * (1 + 2))`. Arguments and results are parenthesised (no precedence leaks), arity is
 checked, and expansion depth/size are capped so recursive macros raise `SyntaxError`.
 Meta-programming: decorators (`@d` / `@factory(args)`, stacked, applied bottom-up) desugar to `f = d(f)`; they run
