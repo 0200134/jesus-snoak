@@ -86,8 +86,14 @@ public class PythonAutoConfiguration {
     @ConditionalOnProperty(prefix = "snoak.python.web", name = "enabled", havingValue = "true")
     static class WebConfiguration {
         @Bean
-        PythonController pythonController(ResilientPythonExecutor executor, PythonProperties props) {
-            return new PythonController(executor, props);
+        @ConditionalOnMissingBean
+        SecurityGuard securityGuard(PythonProperties props) {
+            return new SecurityGuard(props.getSecurity());
+        }
+
+        @Bean
+        PythonController pythonController(ResilientPythonExecutor executor, PythonProperties props, SecurityGuard guard) {
+            return new PythonController(executor, props, guard);
         }
     }
 }

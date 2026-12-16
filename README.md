@@ -53,6 +53,19 @@ Add the jar; a `PythonEngine` bean is auto-configured from `snoak.python.*` (`ma
 Build/test: `mvn test`. Results do not depend on the OS, default locale or charset: line endings are normalised, string case
 mapping/number formatting use `Locale.ROOT`, and math uses `StrictMath` (bit-identical across platforms).
 
+## IDS / IPS / vaccine
+The REST endpoint is guarded by `SecurityGuard` (`snoak.python.security.*`, on by default):
+- **IPS**: per-client rate limit (`max-requests-per-minute`, 429 + `Retry-After`) and an automatic ban (403) after
+  `max-strikes` failed auth attempts or vaccine hits within `strike-window-seconds`, for `ban-seconds`. Clients are
+  identified by socket address only (forwarded headers are never trusted, so run behind a proxy that sets the real peer
+  address); state is bounded (`max-tracked-clients`) and fails closed.
+- **Vaccine**: submitted source is scanned for known-bad signatures (`__import__`, `eval(`/`exec(`, `open(`,
+  `import os`, `os.system`, path traversal, control characters; plus literal `extra-signatures`) and rejected with 400.
+  It is a coarse tripwire, not a substitute for the sandbox. Disable with `vaccine=false`.
+- **IDS**: every refusal, strike and ban is logged (never the script source) and kept in a bounded ring buffer
+  exposed by `SecurityGuard.recentEvents()`.
+This is in-process and per-instance; it does not replace a network firewall or WAF.
+
 ## Scala
 `scala/` is a separate Scala 3 module with a never-throwing wrapper: `Snoak().run(src, Map("xs" -> List(1, 2)))` returns
 `Either[ScriptError, ScriptResult]` (globals converted to Scala `Vector`/`Map`; `Option`/`Int` accepted as variables), plus `runVerified`.
