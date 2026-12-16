@@ -281,4 +281,10 @@ except AssertionError as e:
         assertEquals("LimitError", e.runSafe("l=[0]\nfor i in range(40):\n    l = l + l", Map.of()).errorKind());
         assertEquals("LimitError", e.runSafe("print(sum(range(10**12)))", Map.of()).errorKind());
     }
+
+    @Test
+    void benchmarkWorkloadsAllSucceed() {
+        PythonEngine e = new PythonEngine(Limits.defaults());
+        for (String src : Benchmark.WORKLOADS.values()) assertTrue(e.runSafe(src, Map.of()).ok(), src);
+    }
 }

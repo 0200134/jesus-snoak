@@ -82,3 +82,14 @@ Only infrastructure failures (`HostError`/`InternalError`/`IOError`) trip the br
 Retries default to 0 since they re-run host-function side effects. Settings: `snoak.python.resilience.*`
 (`max-concurrent`, `max-wait-millis`, `retry-attempts`, `failure-rate-threshold`, `sliding-window`, `open-seconds`).
 The endpoint returns 503 + `Retry-After` when saturated or the circuit is open.
+
+## Benchmarking
+
+```
+mvn -q compile && java -cp target/classes com.snoak.py.Benchmark 200
+```
+
+Runs five workloads (loop, fib, collections, strings, math) and prints runs/s, wall ms/run,
+process CPU ms/run (an energy proxy), GC time and heap use, plus JVM/OS/CPU info so results from
+different machines (e.g. Xeon vs. GCP) can be compared. CPU time is not energy: measure real
+energy with an external meter (RAPL or a power meter) over the same workload.
