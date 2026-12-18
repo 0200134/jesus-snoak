@@ -4,6 +4,7 @@ import com.jesus.system.api.WatchdogCommandController;
 import com.jesus.system.config.WatchdogProperties;
 import com.jesus.system.core.ProcessLifecycleManager;
 import com.jesus.system.core.VitalsRegistry;
+import com.jesus.system.core.WatchdogPythonFunctions;
 import com.jesus.system.health.WatchdogHealthIndicator;
 import com.jesus.system.monitor.WatchdogAgent;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,7 @@ class JesusWatchdogAutoConfigurationTest {
                 .hasSingleBean(WatchdogProperties.class)
                 .hasSingleBean(ProcessLifecycleManager.class)
                 .hasSingleBean(VitalsRegistry.class)
+                .hasSingleBean(WatchdogPythonFunctions.class)
                 .hasSingleBean(WatchdogAgent.class)
                 .hasSingleBean(WatchdogHealthIndicator.class)
                 .hasSingleBean(WatchdogCommandController.class));

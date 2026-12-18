@@ -53,6 +53,9 @@ public class WatchdogProperties {
     /** Minimum free disk space before emergency ejection. */
     private DataSize minFreeDiskSpace = DataSize.ofMegabytes(500);
 
+    /** Allows Snoak scripts to invoke J.E.S.U.S recovery actions. */
+    private boolean pythonControlEnabled = false;
+
     public String getProcessCommandKeyword() {
         return processCommandKeyword;
     }
@@ -155,5 +158,13 @@ public class WatchdogProperties {
 
     public void setMinFreeDiskSpace(DataSize minFreeDiskSpace) {
         this.minFreeDiskSpace = minFreeDiskSpace;
+    }
+
+    public boolean isPythonControlEnabled() {
+        return pythonControlEnabled;
+    }
+
+    public void setPythonControlEnabled(boolean pythonControlEnabled) {
+        this.pythonControlEnabled = pythonControlEnabled;
     }
 }

@@ -32,3 +32,12 @@ jesus:
     io-failure-threshold: 2
     heap-critical-threshold: 0.92
     min-free-disk-space: 500MB
+    # Destructive recovery from scripts is opt-in.
+    python-control-enabled: ${JESUS_PYTHON_CONTROL_ENABLED:false}
+
+snoak:
+  python:
+    web:
+      enabled: true
+      path: /python/run
+      api-key: ${SNOAK_API_KEY:}
