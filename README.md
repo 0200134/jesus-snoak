@@ -37,6 +37,16 @@ a human-approval gate. Do not point it at production or public-sector workloads
 until that behavior has been reviewed and the institution has approved suitable
 controls.
 
+## Isolated control-network simulation
+
+[`verification/isolation-lab/`](verification/isolation-lab/README.md) provides
+a Docker-based, synthetic experiment: an autonomous mock controller publishes
+snapshots to a read-only public view, without a network path from the public
+container to the control network. Its verification checks isolation, stale
+telemetry, and continued controller operation while the public service is down.
+It does not run J.E.S.U.S or SCADA, and is not a production security boundary
+or a hardware data diode.
+
 ## Keep the watchdog running on a Linux VM
 
 For a persistent deployment, use a VM such as Google Compute Engine rather than

@@ -1,0 +1,55 @@
+services:
+  volume-init:
+    image: python:3.12-alpine
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - telemetry:/telemetry
+    command: ["chown", "65532:65532", "/telemetry"]
+
+  controller:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    networks: [control]
+    volumes:
+      - ./controller.py:/app/controller.py:ro
+      - telemetry:/telemetry
+    command: ["python", "-B", "/app/controller.py"]
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+
+  public:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    networks: [public]
+    ports:
+      - "127.0.0.1:${LAB_PORT:-18080}:8080"
+    volumes:
+      - ./public.py:/app/public.py:ro
+      - telemetry:/telemetry:ro
+    command: ["python", "-B", "/app/public.py"]
+
+networks:
+  control:
+    internal: true
+  public:
+
+volumes:
+  telemetry:

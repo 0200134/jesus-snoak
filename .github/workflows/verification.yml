@@ -34,3 +34,10 @@ jobs:
         run: |
           gprbuild -P verification/ada-spark/verify.gpr
           verification/ada-spark/bin/verify_main
+
+  isolation-lab:
+    name: Isolated control-network simulation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 verification/isolation-lab/test_lab.py
