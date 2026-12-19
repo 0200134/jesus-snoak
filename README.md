@@ -27,6 +27,31 @@ Script-driven ejection is disabled by default. Enable it explicitly with
 `JESUS_PYTHON_CONTROL_ENABLED=true` and protect `/python/run` with
 `SNOAK_API_KEY`.
 
+## Optional Quartz side engine
+
+`com.snoak.py.QuartzEngine` provides an opt-in JNI interface to the separately
+built `quartz-crab-runtimes` integer-bytecode prototype. It is not a JVM
+implementation, class-file loader, or Snoak sandbox; it does not expose
+bytecode execution to scripts or HTTP. Only load it for trusted bytecode in
+environments where native code is permitted.
+
+On Linux, build the native library in a checkout of
+`0200134/quartz-crab-runtimes` with `make jni` (GNAT, GPRbuild, a C compiler,
+and a JDK are required). Then put its `lib` directory on `java.library.path`,
+call `QuartzEngine.load()`, and use `execute(byte[])`. Missing libraries and
+native errors are reported explicitly. To run the optional integration test:
+
+```bash
+mvn -pl snoak -Dquartz.native.tests=true \
+  -DargLine="-Djava.library.path=/absolute/path/to/quartz-crab-runtimes/lib" test
+```
+
+`com.snoak.py.XaiSimulator.run(path, timeout)` can separately launch a trusted
+build of `0200134/xai_ada` and collect its combined textual output and exit
+code. The runner enforces a five-minute maximum and a 64 KiB output limit.
+It is a simulation-only integration, not an aircraft control interface; it is
+not exposed to scripts or HTTP.
+
 ## Ada/SPARK validation
 
 `verification/ada-spark/` contains an independent SPARK-compatible validation
