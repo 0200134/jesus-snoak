@@ -32,8 +32,12 @@ Script-driven ejection is disabled by default. Enable it explicitly with
 `com.snoak.py.QuartzEngine` provides an opt-in JNI interface to the separately
 built `quartz-crab-runtimes` integer-bytecode prototype. It is not a JVM
 implementation, class-file loader, or Snoak sandbox; it does not expose
-bytecode execution to scripts or HTTP. Only load it for trusted bytecode in
-environments where native code is permitted.
+bytecode execution to scripts or HTTP. JNI loads and executes in a short-lived
+child JVM so native crashes and hangs do not take down or indefinitely block the
+calling JVM. The worker is terminated after five seconds, and its stdout protocol
+is size-limited. This is process isolation only: the worker retains the caller's
+OS identity and permissions, so it is not an OS security sandbox. Only load it
+for trusted bytecode in environments where native code is permitted.
 
 On Linux, build the native library in a checkout of
 `0200134/quartz-crab-runtimes` with `make jni` (GNAT, GPRbuild, a C compiler,
