@@ -4,6 +4,7 @@ High-assurance integrated platform combining:
 
 - [`snoak/`](snoak): sandboxed Python-syntax interpreter in Java 21 (error prevention), from https://github.com/0200134/snoak
 - [`jesus-system/`](jesus-system): J.E.S.U.S fault detection and recovery, integrated on Java 21, from https://github.com/0200134/Jesus_system
+- [Electrical eGov Resilience](https://github.com/0200134/electrical-egov-reseilence): public-sector-focused research into infrastructure resilience, monitoring, and simulation.
 
 Each subdirectory keeps its own README, build and license; full commit history of both is preserved.
 
@@ -16,6 +17,25 @@ Run both modules and the combined integration tests from the repository root:
 ```bash
 mvn test
 ```
+
+## Public-sector focus and readiness
+
+Electrical eGov Resilience prioritizes public institutions as a research and
+evaluation audience. This is a project direction, not a claim of certification
+or production readiness. Use isolated simulations and non-production systems;
+do not connect this software to or use it to control operational electrical
+infrastructure.
+
+Any institution-authorized pilot requires the institution's security and
+operations review, private-network-only access through an approved TLS and
+authentication gateway, least-privilege service accounts, auditable log
+retention, and human authorization for recovery actions. These are deployment
+requirements, not features this project currently guarantees. In particular,
+the watchdog automatically terminates and relaunches matching local processes
+after repeated health-check failures (three by default); it does not implement
+a human-approval gate. Do not point it at production or public-sector workloads
+until that behavior has been reviewed and the institution has approved suitable
+controls.
 
 ## Keep the watchdog running on a Linux VM
 
@@ -73,12 +93,14 @@ sudo systemctl status jesus-watchdog
 sudo journalctl -u jesus-watchdog -f
 ```
 
-The service listens on port `9090`. Restrict inbound firewall access to trusted
-addresses. The default watchdog target is `localhost:8080`; run the monitored
-application on the same VM under the `jesus-watchdog` account, and provide its
-Nix flake if automatic resurrection is required. Running the watchdog alone
-without that target will trigger repeated recovery attempts. This deployment
-setup does not change the project's development-stage or certification status.
+The service listens on port `9090`. For institutional use, do not expose this
+port directly to the internet: allow only required internal networks and put
+the service behind the institution-approved TLS/authentication gateway. The
+default watchdog target is `localhost:8080`; run the monitored application on
+the same VM under the `jesus-watchdog` account, and provide its Nix flake if
+automatic resurrection is required. Running the watchdog alone without that
+target will trigger repeated recovery attempts. This deployment setup does not
+change the project's development-stage or certification status.
 
 The J.E.S.U.S application also embeds Snoak and exposes script host functions:
 
