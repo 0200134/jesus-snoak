@@ -70,3 +70,10 @@ locally with GNAT and GPRbuild:
 gprbuild -P verification/ada-spark/verify.gpr
 verification/ada-spark/bin/verify_main
 ```
+
+## Research and reproducibility
+
+See [research directions](docs/RESEARCH.md) for implementation-grounded study
+ideas and limitations, and [benchmarking instructions](docs/BENCHMARKING.md)
+for repeatable Snoak measurements. Citation metadata is provided in
+[`CITATION.cff`](CITATION.cff).
