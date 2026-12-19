@@ -17,6 +17,69 @@ Run both modules and the combined integration tests from the repository root:
 mvn test
 ```
 
+## Keep the watchdog running on a Linux VM
+
+For a persistent deployment, use a VM such as Google Compute Engine rather than
+Cloud Run: the watchdog needs a long-lived process and access to the target
+process on the same host. The included
+[`systemd` unit](jesus-system/deploy/jesus-watchdog.service) restarts it after
+failure and starts it again after a VM reboot.
+
+Build the executable JAR from the repository root:
+
+```bash
+mvn -pl jesus-system -am -DskipTests package
+```
+
+On an Ubuntu 24.04 VM, create the service account and install the files. From
+your local checkout, copy the JAR and unit file to the VM
+(replace `USER@VM` with the VM's SSH destination):
+
+```bash
+scp jesus-system/target/jesus-watchdog-agent-1.0.0-exec.jar USER@VM:/tmp/jesus-watchdog-agent.jar
+scp jesus-system/deploy/jesus-watchdog.service USER@VM:/tmp/jesus-watchdog.service
+```
+
+Then run on the VM:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y openjdk-21-jre-headless
+sudo useradd --system --home /opt/jesus-watchdog --shell /usr/sbin/nologin jesus-watchdog
+sudo install -d -o jesus-watchdog -g jesus-watchdog /opt/jesus-watchdog
+sudo install -o jesus-watchdog -g jesus-watchdog /tmp/jesus-watchdog-agent.jar /opt/jesus-watchdog/jesus-watchdog-agent.jar
+sudo install -m 0644 /tmp/jesus-watchdog.service /etc/systemd/system/jesus-watchdog.service
+sudo install -d -m 0750 -o root -g jesus-watchdog /etc/jesus-watchdog
+sudo install -m 0640 -o root -g jesus-watchdog /dev/null /etc/jesus-watchdog/jesus-watchdog.env
+sudoedit /etc/jesus-watchdog/jesus-watchdog.env
+sudo systemctl daemon-reload
+```
+
+Set strong, unique values for both keys in the environment file (generate each
+with `openssl rand -hex 32`); `/python/run` accepts requests without
+authentication if `SNOAK_API_KEY` is empty:
+
+```ini
+SNOAK_API_KEY=<random-secret>
+JESUS_WATCHDOG_MANUAL_CONTROL_TOKEN=<different-random-secret>
+JESUS_PYTHON_CONTROL_ENABLED=false
+```
+
+Then enable the service:
+
+```bash
+sudo systemctl enable --now jesus-watchdog
+sudo systemctl status jesus-watchdog
+sudo journalctl -u jesus-watchdog -f
+```
+
+The service listens on port `9090`. Restrict inbound firewall access to trusted
+addresses. The default watchdog target is `localhost:8080`; run the monitored
+application on the same VM under the `jesus-watchdog` account, and provide its
+Nix flake if automatic resurrection is required. Running the watchdog alone
+without that target will trigger repeated recovery attempts. This deployment
+setup does not change the project's development-stage or certification status.
+
 The J.E.S.U.S application also embeds Snoak and exposes script host functions:
 
 - `jesus_status()` - latest watchdog vitals
